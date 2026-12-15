@@ -1,6 +1,6 @@
 ## Automation and Tooling (`scripts/`)
 
-The `scripts/` directory contains lightweight Python scripts that support working with BtDR records (`BDR`, `SDR`, `ADR`, `TDR`) locally and in CI/CD pipelines.
+The `scripts/` directory contains Python scripts that support working with BtDR records (`BDR`, `SDR`, `ADR`, `TDR`) locally and in CI/CD pipelines.
 
 ### Record Validator (`scripts/validate_btdr.py`)
 
@@ -42,7 +42,6 @@ Scans BtDR records and builds a consolidated Markdown index from their YAML meta
 * `--graphs-mode {linked,all}` — Controls which records get a graph file: `linked` (default; only records with outgoing or incoming relationships) or `all` (every valid record).
 * `--clean-graphs` — Removes stale `.md` files from the graphs directory that no longer match the current set of generated graphs.
 
-
 ### Record Graph Generator (`scripts/generate_btdr_record_graph.py`)
 
 Generates a focused local Mermaid flowchart for a single BtDR record and its direct incoming and outgoing links (`implements_*`, `validates_*`, `supersedes`, `superseded_by`).
@@ -58,6 +57,24 @@ Generates a focused local Mermaid flowchart for a single BtDR record and its dir
 * `--exclude [PATTERN ...]`: path or filename substrings to skip (default: `template`, `XXXX`, `README.md`, `INDEX.md`).
 * `--graph-depth N`: maximum number of relation hops around the record in the range `1` to `3` (default: `1`).
 * `-o`, `--output PATH`: optional path to save the generated Mermaid block as a Markdown file instead of printing it to the terminal.
+* `-h`, `--help`: shows the help message and exits.
+
+### Lineage Tracker (`scripts/trace_btdr_lineage.py`)
+
+Traces the replacement chain (`supersedes` and `superseded_by`) for a specified BtDR record, supporting both a single ID (`str`) and a list of IDs (`list[str]`) in `supersedes` with cycle protection.
+
+* **Full decision evolution view:** shows step-by-step predecessor records replaced by the target record and highlights if it also has newer replacements (`superseded_by`).
+* **Multi-record replacement support:** accurately represents cases where one new decision supersedes several earlier records at once.
+* **Mermaid diagram export:** prints a `mermaid` block to stdout or writes it to a Markdown file, with optional inclusion of later replacements (`--include-descendants`).
+
+#### Parameters (`trace_btdr_lineage.py`)
+
+* `record_id` *(positional argument, required)*: identifier of the target record (e.g., `BDR-0010`).
+* `paths` *(positional argument, required)*: one or more paths to Markdown record files or directories.
+* `--exclude [PATTERN ...]`: path or filename substrings to skip (default: `template`, `XXXX`, `README.md`, `INDEX.md`).
+* `--mermaid`: prints the Mermaid diagram to standard output (or writes to `-o` / `--output`).
+* `--include-descendants`: also includes later replacements (`superseded_by`) if the record was later superseded.
+* `-o`, `--output PATH`: optional path to write the generated Mermaid diagram as a Markdown file.
 * `-h`, `--help`: shows the help message and exits.
 
 ### Usage Examples
@@ -82,4 +99,9 @@ python scripts/generate_btdr_record_graph.py ADR-0009 docs/decisions --graph-dep
 
 # 6. Generate Index Together with Per-Record Graphs
 python scripts/generate_btdr_index.py docs/decisions -o docs/decisions/INDEX.md --with-graphs --clean-graphs
-```
+
+# 7. Trace replacement lineage for a record in the terminal
+python scripts/trace_btdr_lineage.py BDR-0010 docs/decisions
+
+# 8. Export a lineage Mermaid diagram (including later replacements) to a Markdown file
+python scripts/trace_btdr_lineage.py BDR-0010 docs/decisions --include-descendants -o docs/lineage/BDR-0010.md
