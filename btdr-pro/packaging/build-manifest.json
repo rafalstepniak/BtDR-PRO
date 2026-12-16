@@ -26,16 +26,14 @@
       "dependencies": ["core"],
       "modules": [
         "src/btdr_pro/traceability/__init__.py",
-        "src/btdr_pro/traceability/generate_btdr_record_graph.py",
-        "src/btdr_pro/traceability/trace_btdr_lineage.py",
         "src/btdr_pro/traceability/build_traceability_graph.py",
+        "src/btdr_pro/traceability/trace_btdr_lineage.py",
         "src/btdr_pro/traceability/analyze_impact.py",
         "src/btdr_pro/traceability/check_coverage_gaps.py"
       ],
       "cli_commands": [
-        "btdr-pro-record-graph",
-        "btdr-pro-lineage",
         "btdr-pro-graph",
+        "btdr-pro-lineage",
         "btdr-pro-impact",
         "btdr-pro-coverage-gaps"
       ],
