@@ -1,22 +1,61 @@
 #!/usr/bin/env python3
-"""Śledzi linię pochodzenia i powiązań (lineage) wybranego rekordu w grafie BtDR-PRO."""
+"""Śledzi linię pochodzenia i powiązań (lineage) wybranego rekordu zgodnie ze specyfikacją BtDR."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-# Bazujemy na współdzielonym grafie z core, aby uniknąć ponownego parsowania relacji
-# i zachować identyczną definicję krawędzi w analizie lineage, wpływu i eksportach.
 from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_DIRECTIONS = ("upstream", "downstream", "both")
 SUPPORTED_FORMATS = ("text", "json", "mermaid")
+
+UPSTREAM_METADATA_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
+
+
+def _mermaid_node_id(record_id: str, used_ids: dict[str, str]) -> str:
+    base = "".join(ch if ch.isalnum() else "_" for ch in record_id).strip("_") or "node"
+    if not base[0].isalpha():
+        base = f"n_{base}"
+    existing = used_ids.get(base)
+    if existing is None or existing == record_id:
+        used_ids[base] = record_id
+        return base
+    digest = hashlib.sha256(record_id.encode("utf-8")).hexdigest()[:6]
+    unique_id = f"{base}_{digest}"
+    used_ids[unique_id] = record_id
+    return unique_id
+
+
+def _build_effective_edges(graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> list[GraphEdge]:
+    # Łączymy krawędzie z grafu oraz deklaracje nadrzędne/weryfikujące z metadanych węzłów
+    # (np. implements_bdr, implements_sdr, validates_adr), zachowując unikalność.
+    edges: list[GraphEdge] = list(graph.edges)
+    seen = {(e.source, e.target, e.relation_type) for e in edges}
+
+    for node in graph.nodes:
+        meta = getattr(node, "metadata", None) or getattr(node, "attributes", None) or {}
+        if not isinstance(meta, dict):
+            continue
+        for key in UPSTREAM_METADATA_KEYS:
+            raw_targets = meta.get(key)
+            targets = [raw_targets] if isinstance(raw_targets, str) else list(raw_targets or [])
+            for target_id in targets:
+                if isinstance(target_id, str) and target_id.strip() and target_id in node_map:
+                    edge_key = (node.id, target_id.strip(), key)
+                    if edge_key not in seen:
+                        seen.add(edge_key)
+                        edges.append(
+                            GraphEdge(source=node.id, target=target_id.strip(), relation_type=key)
+                        )
+    return edges
 
 
 def collect_lineage(
@@ -25,8 +64,8 @@ def collect_lineage(
     direction: str = "both",
     max_depth: int | None = None,
 ) -> dict[str, Any]:
-    # Przechodzenie wszerz (BFS) z kontrolą odwiedzonych węzłów chroni przed pętlami
-    # w powiązaniach (np. przy błędach lub cyklach w relacjach supersedes/implements).
+    # Przechodzenie wszerz (BFS) z kontrolą odwiedzonych węzłów i krawędzi zabezpiecza
+    # przed cyklami w grafie powiązań i pozwala wyznaczyć odległość w przeskokach (depth).
     if direction not in SUPPORTED_DIRECTIONS:
         raise ValueError(f"Nieobsługiwany kierunek śledzenia: {direction}")
 
@@ -34,18 +73,17 @@ def collect_lineage(
     if record_id not in node_map:
         raise KeyError(f"Nie znaleziono rekordu w grafie: {record_id}")
 
-    # Indeksujemy krawędzie po źródle i celu, aby nie skanować pełnej listy na każdym kroku BFS.
+    all_edges = _build_effective_edges(graph, node_map)
     outgoing: dict[str, list[GraphEdge]] = {}
     incoming: dict[str, list[GraphEdge]] = {}
-    for edge in graph.edges:
+    for edge in all_edges:
         outgoing.setdefault(edge.source, []).append(edge)
         incoming.setdefault(edge.target, []).append(edge)
 
     visited_nodes: set[str] = {record_id}
     collected_edges: list[dict[str, Any]] = []
-    seen_edge_keys: set[tuple[str, str, str | None]] = set()
+    seen_edge_keys: set[tuple[str, str, str | None, str]] = set()
     hop_distances: dict[str, int] = {record_id: 0}
-
     queue: deque[tuple[str, int]] = deque([(record_id, 0)])
 
     while queue:
@@ -54,19 +92,15 @@ def collect_lineage(
             continue
 
         neighbors: list[tuple[str, GraphEdge, str]] = []
-
-        # Downstream: rekordy, które zależą od current_id lub rozwijają jego realizację/testy.
         if direction in ("downstream", "both"):
             for edge in outgoing.get(current_id, []):
                 neighbors.append((edge.target, edge, "downstream"))
-
-        # Upstream: rekordy nadrzędne / źródłowe, na których opiera się current_id.
         if direction in ("upstream", "both"):
             for edge in incoming.get(current_id, []):
                 neighbors.append((edge.source, edge, "upstream"))
 
         for next_id, edge, edge_dir in neighbors:
-            edge_key = (edge.source, edge.target, edge.relation_type)
+            edge_key = (edge.source, edge.target, edge.relation_type, edge_dir)
             if edge_key not in seen_edge_keys:
                 seen_edge_keys.add(edge_key)
                 collected_edges.append(
@@ -106,21 +140,25 @@ def format_lineage(lineage: dict[str, Any], output_format: str) -> str:
         return json.dumps(lineage, indent=2, ensure_ascii=False) + "\n"
 
     if output_format == "mermaid":
-        # Podświetlamy rekord startowy (root), aby od razu wskazać punkt odniesienia na diagramie.
         lines = ["flowchart LR"]
         root_id = lineage["root_record"]
+        used_ids: dict[str, str] = {}
+        node_to_mermaid: dict[str, str] = {}
+
         for node in lineage["nodes"]:
             nid = node["id"]
-            safe_id = nid.replace("-", "_").replace(".", "_")
+            mid = _mermaid_node_id(nid, used_ids)
+            node_to_mermaid[nid] = mid
             rtype = node.get("record_type", "RECORD")
-            lines.append(f'  {safe_id}["{nid} ({rtype})"]')
+            lines.append(f'  {mid}["{nid} ({rtype})"]')
             if nid == root_id:
-                lines.append(f"  style {safe_id} stroke-width:3px")
+                lines.append(f"  style {mid} stroke-width:3px")
+
         for edge in lineage["edges"]:
-            src_safe = edge["source"].replace("-", "_").replace(".", "_")
-            dst_safe = edge["target"].replace("-", "_").replace(".", "_")
+            src_id = node_to_mermaid.get(edge["source"]) or _mermaid_node_id(edge["source"], used_ids)
+            dst_id = node_to_mermaid.get(edge["target"]) or _mermaid_node_id(edge["target"], used_ids)
             rel = edge["relation"]
-            lines.append(f"  {src_safe} -->|{rel}| {dst_safe}")
+            lines.append(f"  {src_id} -->|{rel}| {dst_id}")
         return "\n".join(lines) + "\n"
 
     if output_format == "text":
@@ -158,30 +196,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Śledzi linię powiązań (upstream/downstream) dla wskazanego rekordu BtDR-PRO."
     )
-    parser.add_argument(
-        "--records-dir",
-        type=Path,
-        required=True,
-        help="Ścieżka do katalogu z rekordami BtDR",
-    )
-    parser.add_argument(
-        "--record-id",
-        type=str,
-        required=True,
-        help="Identyfikator rekordu, dla którego ma zostać wyznaczona linia powiązań",
-    )
+    parser.add_argument("--records-dir", type=Path, required=True, help="Ścieżka do katalogu z rekordami BtDR")
+    parser.add_argument("--record-id", type=str, required=True, help="Identyfikator rekordu początkowego")
     parser.add_argument(
         "--direction",
         choices=SUPPORTED_DIRECTIONS,
         default="both",
         help="Kierunek przechodzenia grafu: upstream, downstream lub both",
     )
-    parser.add_argument(
-        "--max-depth",
-        type=int,
-        default=None,
-        help="Maksymalna liczba przeskoków (hopów) od rekordu początkowego",
-    )
+    parser.add_argument("--max-depth", type=int, default=None, help="Maksymalna liczba przeskoków (hopów)")
     parser.add_argument(
         "--format",
         dest="output_format",
@@ -189,12 +212,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="text",
         help="Format wyniku: text, json lub mermaid",
     )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Opcjonalny plik wyjściowy (domyślnie stdout)",
-    )
+    parser.add_argument("--output", type=Path, default=None, help="Opcjonalny plik wyjściowy (domyślnie stdout)")
     return parser.parse_args(argv)
 
 
