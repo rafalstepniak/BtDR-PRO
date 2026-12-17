@@ -10,13 +10,42 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-# Reuse the shared core graph so impact evaluation operates on the exact same
-# node and edge model as graph export and lineage tracing.
 from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_CHANGE_MODES = ("modify", "supersede", "deprecate")
 SUPPORTED_FORMATS = ("text", "json", "markdown")
+
+RETIRED_STATUSES = {"superseded", "deprecated", "retired"}
+INACTIVE_STATUSES = {"rejected"}
+
+
+def _collect_downstream_edges(graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> list[GraphEdge]:
+    # Include graph edges and downstream views of node metadata references
+    # (implements_bdr, implements_sdr, validates_bdr, validates_sdr, validates_adr).
+    edges: list[GraphEdge] = list(graph.edges)
+    seen = {(e.source, e.target, e.relation_type) for e in edges}
+
+    for node in graph.nodes:
+        meta = getattr(node, "metadata", None) or getattr(node, "attributes", None) or {}
+        if not isinstance(meta, dict):
+            continue
+        for key in ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr"):
+            raw_parents = meta.get(key)
+            parents = [raw_parents] if isinstance(raw_parents, str) else list(raw_parents or [])
+            for parent_id in parents:
+                if isinstance(parent_id, str) and parent_id.strip() and parent_id in node_map:
+                    edge_key = (parent_id.strip(), node.id, f"{key}_downstream")
+                    if edge_key not in seen:
+                        seen.add(edge_key)
+                        edges.append(
+                            GraphEdge(
+                                source=parent_id.strip(),
+                                target=node.id,
+                                relation_type=f"{key}_downstream",
+                            )
+                        )
+    return edges
 
 
 def analyze_impact(
@@ -25,8 +54,8 @@ def analyze_impact(
     change_mode: str = "modify",
     max_depth: int | None = None,
 ) -> dict[str, Any]:
-    # Traverse downstream dependencies from target records to identify items that
-    # require review, re-validation, or lifecycle action.
+    # Traverse downstream dependencies from target records to identify items requiring
+    # review, lifecycle action, or remediation of broken relationship chains.
     if change_mode not in SUPPORTED_CHANGE_MODES:
         raise ValueError(f"Unsupported change mode: {change_mode}")
 
@@ -35,13 +64,12 @@ def analyze_impact(
     if missing_targets:
         raise KeyError(f"Records not found in graph: {', '.join(missing_targets)}")
 
-    # Pre-index outgoing edges so downstream traversal does not rescan all edges per hop.
+    all_edges = _collect_downstream_edges(graph, node_map)
     outgoing: dict[str, list[GraphEdge]] = {}
-    for edge in graph.edges:
+    for edge in all_edges:
         outgoing.setdefault(edge.source, []).append(edge)
 
     visited: set[str] = set(target_ids)
-    hop_depth: dict[str, int] = {tid: 0 for tid in target_ids}
     queue: deque[tuple[str, int]] = deque((tid, 0) for tid in target_ids)
 
     impacted_items: list[dict[str, Any]] = []
@@ -56,8 +84,6 @@ def analyze_impact(
             next_id = edge.target
             relation = edge.relation_type or "relates"
 
-            # A missing target node indicates a broken relationship chain along the
-            # impact path, which needs attention before retiring or superseding a record.
             if next_id not in node_map:
                 broken_chains.append(
                     {
@@ -71,21 +97,16 @@ def analyze_impact(
                 continue
 
             target_node = node_map[next_id]
-            target_status = (target_node.status or "").lower()
+            target_status = (target_node.status or "").strip().lower()
+            if target_status in INACTIVE_STATUSES:
+                continue
 
-            # When superseding or deprecating a record, active downstream items are flagged
-            # as high risk because they may become orphaned or misaligned.
             risk_level = "review"
-            if change_mode in ("supersede", "deprecate") and target_status not in (
-                "superseded",
-                "deprecated",
-                "retired",
-            ):
+            if change_mode in ("supersede", "deprecate") and target_status not in RETIRED_STATUSES:
                 risk_level = "high"
 
             if next_id not in visited:
                 visited.add(next_id)
-                hop_depth[next_id] = depth + 1
                 queue.append((next_id, depth + 1))
 
                 impacted_items.append(
@@ -192,7 +213,6 @@ def write_output(content: str, output_path: Path | None) -> None:
 
 
 def parse_target_ids(raw_values: list[str]) -> list[str]:
-    # Support both repeated --record-id flags and comma-separated identifiers.
     ids: list[str] = []
     for raw in raw_values:
         for part in raw.split(","):
@@ -206,12 +226,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Analyze downstream impact when modifying, superseding, or deprecating BtDR-PRO records."
     )
-    parser.add_argument(
-        "--records-dir",
-        type=Path,
-        required=True,
-        help="Path to the directory containing BtDR records",
-    )
+    parser.add_argument("--records-dir", type=Path, required=True, help="Path to the directory containing BtDR records")
     parser.add_argument(
         "--record-id",
         dest="record_ids",
@@ -227,12 +242,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="modify",
         help="Change scenario: modify, supersede, or deprecate",
     )
-    parser.add_argument(
-        "--max-depth",
-        type=int,
-        default=None,
-        help="Maximum downstream impact depth",
-    )
+    parser.add_argument("--max-depth", type=int, default=None, help="Maximum downstream impact depth")
     parser.add_argument(
         "--format",
         dest="output_format",
@@ -240,12 +250,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="text",
         help="Report format: text, json, or markdown",
     )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Optional output file path (defaults to stdout)",
-    )
+    parser.add_argument("--output", type=Path, default=None, help="Optional output file path (defaults to stdout)")
     return parser.parse_args(argv)
 
 
