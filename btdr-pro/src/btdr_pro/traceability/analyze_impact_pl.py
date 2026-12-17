@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analizuje wpływ zmiany lub unieważnienia rekordów w grafie śledzenia BtDR-PRO."""
+"""Analizuje wpływ zmiany, zastąpienia lub wycofania rekordów zgodnie ze specyfikacją BtDR."""
 
 from __future__ import annotations
 
@@ -10,13 +10,42 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-# Bazujemy na współdzielonym grafie z core, aby analiza wpływu korzystała
-# z tych samych węzłów i relacji co eksporter grafu i moduł lineage.
 from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_CHANGE_MODES = ("modify", "supersede", "deprecate")
 SUPPORTED_FORMATS = ("text", "json", "markdown")
+
+RETIRED_STATUSES = {"superseded", "deprecated", "retired"}
+INACTIVE_STATUSES = {"rejected"}
+
+
+def _collect_downstream_edges(graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> list[GraphEdge]:
+    # Zachowujemy krawędzie z grafu oraz uwzględniamy relacje z metadanych,
+    # gdzie rekord potomny/weryfikujący wskazuje rekord źródłowy (implements_* / validates_*).
+    edges: list[GraphEdge] = list(graph.edges)
+    seen = {(e.source, e.target, e.relation_type) for e in edges}
+
+    for node in graph.nodes:
+        meta = getattr(node, "metadata", None) or getattr(node, "attributes", None) or {}
+        if not isinstance(meta, dict):
+            continue
+        for key in ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr"):
+            raw_parents = meta.get(key)
+            parents = [raw_parents] if isinstance(raw_parents, str) else list(raw_parents or [])
+            for parent_id in parents:
+                if isinstance(parent_id, str) and parent_id.strip() and parent_id in node_map:
+                    edge_key = (parent_id.strip(), node.id, f"{key}_downstream")
+                    if edge_key not in seen:
+                        seen.add(edge_key)
+                        edges.append(
+                            GraphEdge(
+                                source=parent_id.strip(),
+                                target=node.id,
+                                relation_type=f"{key}_downstream",
+                            )
+                        )
+    return edges
 
 
 def analyze_impact(
@@ -25,8 +54,8 @@ def analyze_impact(
     change_mode: str = "modify",
     max_depth: int | None = None,
 ) -> dict[str, Any]:
-    # Wyznaczamy kaskadę zależności w dół (downstream) od wskazanych rekordów źródłowych,
-    # aby wskazać elementy wymagające przeglądu, aktualizacji lub ponownej weryfikacji.
+    # Wyznaczamy kaskadę wpływu w dół od rekordów źródłowych, identyfikując elementy
+    # wymagające przeglądu, decyzji cyklu życia oraz przerwane łańcuchy powiązań.
     if change_mode not in SUPPORTED_CHANGE_MODES:
         raise ValueError(f"Nieobsługiwany tryb zmiany: {change_mode}")
 
@@ -35,13 +64,12 @@ def analyze_impact(
     if missing_targets:
         raise KeyError(f"Nie znaleziono rekordów w grafie: {', '.join(missing_targets)}")
 
-    # Budujemy indeks krawędzi wychodzących, aby szybko przechodzić po zależnościach potomnych.
+    all_edges = _collect_downstream_edges(graph, node_map)
     outgoing: dict[str, list[GraphEdge]] = {}
-    for edge in graph.edges:
+    for edge in all_edges:
         outgoing.setdefault(edge.source, []).append(edge)
 
     visited: set[str] = set(target_ids)
-    hop_depth: dict[str, int] = {tid: 0 for tid in target_ids}
     queue: deque[tuple[str, int]] = deque((tid, 0) for tid in target_ids)
 
     impacted_items: list[dict[str, Any]] = []
@@ -56,8 +84,6 @@ def analyze_impact(
             next_id = edge.target
             relation = edge.relation_type or "relates"
 
-            # Brak węzła docelowego w grafie oznacza zerwane powiązanie (broken chain)
-            # na ścieżce wpływu — kluczowe przy zmianie lub wycofywaniu decyzji.
             if next_id not in node_map:
                 broken_chains.append(
                     {
@@ -71,21 +97,16 @@ def analyze_impact(
                 continue
 
             target_node = node_map[next_id]
-            target_status = (target_node.status or "").lower()
+            target_status = (target_node.status or "").strip().lower()
+            if target_status in INACTIVE_STATUSES:
+                continue
 
-            # W trybie supersede/deprecate aktywne rekordy zależne od wycofywanego węzła
-            # sygnalizujemy jako potencjalnie osierocone lub wymagające natychmiastowej decyzji.
             risk_level = "review"
-            if change_mode in ("supersede", "deprecate") and target_status not in (
-                "superseded",
-                "deprecated",
-                "retired",
-            ):
+            if change_mode in ("supersede", "deprecate") and target_status not in RETIRED_STATUSES:
                 risk_level = "high"
 
             if next_id not in visited:
                 visited.add(next_id)
-                hop_depth[next_id] = depth + 1
                 queue.append((next_id, depth + 1))
 
                 impacted_items.append(
@@ -192,7 +213,6 @@ def write_output(content: str, output_path: Path | None) -> None:
 
 
 def parse_target_ids(raw_values: list[str]) -> list[str]:
-    # Obsługujemy zarówno wielokrotne podanie --record-id, jak i identyfikatory rozdzielone przecinkiem.
     ids: list[str] = []
     for raw in raw_values:
         for part in raw.split(","):
@@ -204,21 +224,16 @@ def parse_target_ids(raw_values: list[str]) -> list[str]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Analizuje wpływ zmiany lub unieważnienia rekordów BtDR-PRO."
+        description="Analizuje wpływ zmiany, zastąpienia lub wycofania rekordów BtDR-PRO."
     )
-    parser.add_argument(
-        "--records-dir",
-        type=Path,
-        required=True,
-        help="Ścieżka do katalogu z rekordami BtDR",
-    )
+    parser.add_argument("--records-dir", type=Path, required=True, help="Ścieżka do katalogu z rekordami BtDR")
     parser.add_argument(
         "--record-id",
         dest="record_ids",
         type=str,
         action="append",
         required=True,
-        help="Identyfikator rekordu (można podać wielokrotnie lub po przecinku)",
+        help="Identyfikator rekordu (wielokrotnie lub po przecinku)",
     )
     parser.add_argument(
         "--mode",
@@ -227,12 +242,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="modify",
         help="Scenariusz zmiany: modify, supersede lub deprecate",
     )
-    parser.add_argument(
-        "--max-depth",
-        type=int,
-        default=None,
-        help="Maksymalna głębokość kaskady wpływu",
-    )
+    parser.add_argument("--max-depth", type=int, default=None, help="Maksymalna głębokość kaskady wpływu")
     parser.add_argument(
         "--format",
         dest="output_format",
@@ -240,12 +250,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="text",
         help="Format raportu: text, json lub markdown",
     )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Opcjonalny plik wyjściowy (domyślnie stdout)",
-    )
+    parser.add_argument("--output", type=Path, default=None, help="Opcjonalny plik wyjściowy (domyślnie stdout)")
     return parser.parse_args(argv)
 
 
