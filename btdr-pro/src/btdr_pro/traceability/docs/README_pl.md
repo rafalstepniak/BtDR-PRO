@@ -1,31 +1,40 @@
-# Dokumentacja pakietu `traceability` (BtDR-PRO)
+# BtDR-PRO — Dokumentacja pakietu `traceability`
 
-Kompletna dokumentacja pakietu **`traceability`** (`Traceability & Impact`, cecha licencyjna `btdr.pro.traceability`, zależność: `core`) w pakiecie **BtDR-PRO**. Obejmuje architekturę modułu, rozdział względem bazowego `btdr-framework` oraz pełny opis wszystkich skryptów w tym pakiecie.
+Kompletna dokumentacja pakietu **`traceability`** (`Traceability & Impact`, cecha licencyjna `btdr.pro.traceability`, zależność: `core`) w pakiecie **BtDR-PRO**. Obejmuje architekturę modułu, rozdział względem bazowego `btdr-framework`, pełną zgodność ze specyfikacją **BtDR Framework** (`BDR`, `SDR`, `ADR`, `TDR`) oraz opis wszystkich skryptów w tym pakiecie.
 
 ---
 
 ## 1. Przegląd i rola pakietu `traceability`
 
-Pakiet `traceability` odpowiada za budowanie, przeglądanie, analizę wpływu oraz audyt kompletności powiązań między rekordami BtDR (np. `BDR`, `SDR`, `ADR`, `TDR`). Opiera się na wspólnym rdzeniu `src/btdr_pro/core/` (`loader.py`, `graph.py`, `licensing.py`) i **nie dubluje** prostych skryptów ze standardowego `btdr-framework` (`generate_btdr_index.py`, `validate_btdr.py`), które pozostają w wersji otwartoźródłowej.
+Pakiet `traceability` odpowiada za budowanie, przeglądanie, analizę wpływu oraz audyt kompletności powiązań między rekordami BtDR (`BDR`, `SDR`, `ADR`, `TDR`). Opiera się na wspólnym rdzeniu `src/btdr_pro/core/` (`loader.py`, `graph.py`, `licensing.py`) i **nie dubluje** podstawowych skryptów ze standardowego `btdr-framework` (`generate_btdr_index.py`, `validate_btdr.py`), które pozostają w wersji otwartoźródłowej.
 
 ### Skład pakietu w `src/btdr_pro/traceability/`
 
 | Plik modułu | Komenda CLI | Główna odpowiedzialność | Formaty wyjściowe |
 | --- | --- | --- | --- |
-| `build_traceability_graph.py` | `btdr-pro-graph` | Budowa grafu powiązań z obsługą profili (`direct`, `systems`, `end-to-end`, `all`) i filtrów | `json`, `dot`, `mermaid` |
-| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Śledzenie linii pochodzenia i zależności (`upstream`, `downstream`, `both`) wokół wybranego rekordu | `text`, `json`, `mermaid` |
-| `analyze_impact.py` | `btdr-pro-impact` | Analiza kaskady wpływu przy zmianie/unieważnieniu (`modify`, `supersede`, `deprecate`) i wykrywanie przerwanych łańcuchów | `text`, `json`, `markdown` |
-| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audyt luk w pokryciu relacji (`BDR` bez `SDR`/`ADR`, `ADR` bez `TDR`, wycofane rekordy bez następcy) | `text`, `json`, `markdown` |
+| `build_traceability_graph.py` | `btdr-pro-graph` | Budowa grafu powiązań z profilami modularnymi (`autonomous`, `direct`, `systems`, `end-to-end`, `all`) i filtrami metadanych | `json`, `dot`, `mermaid` |
+| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Śledzenie linii pochodzenia i zależności (`upstream`, `downstream`, `both`) z wykorzystaniem krawędzi grafu i metadanych | `text`, `json`, `mermaid` |
+| `analyze_impact.py` | `btdr-pro-impact` | Analiza kaskady wpływu przy zmianie/unieważnieniu (`modify`, `supersede`, `deprecate`) z wykluczeniem `Rejected` i wykrywaniem przerwanych łańcuchów | `text`, `json`, `markdown` |
+| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audyt luk w pokryciu relacji (`BDR`, `SDR`, `ADR`, `TDR`) dopasowany do profili BtDR oraz weryfikacja następstwa dla rekordów wycofanych | `text`, `json`, `markdown` |
 
 ---
 
-## 2. Wspólny fundament z `core`
+## 2. Wspólny fundament z `core` i model relacji BtDR
 
-Wszystkie skrypty z pakietu `traceability` korzystają z tych samych struktur danych:
+Wszystkie skrypty z pakietu `traceability` korzystają ze wspólnych struktur z rdzenia:
 
 * **`btdr_pro.core.loader.load_btdr_records(records_dir)`** — wczytuje i normalizuje rekordy BtDR z katalogu źródłowego.
-* **`btdr_pro.core.graph.build_graph_from_records(records)`** — buduje obiekt `TraceabilityGraph` zawierający węzły (`GraphNode`: `id`, `record_type`, `status` oraz atrybuty warstwy/zakresu) i krawędzie (`GraphEdge`: `source`, `target`, `relation_type`).
+* **`btdr_pro.core.graph.build_graph_from_records(records)`** — buduje obiekt `TraceabilityGraph` zawierający węzły (`GraphNode`) i krawędzie (`GraphEdge`).
 * **`btdr_pro.core.licensing`** — weryfikacja uprawnień do pakietu `traceability` (`btdr.pro.traceability`).
+
+### Obsługiwane relacje i cykl życia (zgodność z `records-attributes-spec.md`)
+
+Skrypty odczytują zarówno jawne krawędzie grafu (`GraphEdge`), jak i deklaracje z metadanych węzłów (`metadata` / `attributes`):
+
+* **Relacje w górę (`implements_*`):** `implements_bdr` (w `SDR`/`ADR`), `implements_sdr` (w `ADR`).
+* **Relacje weryfikujące (`validates_*`):** `validates_bdr`, `validates_sdr`, `validates_adr` (w `TDR`).
+* **Relacje ewolucyjne:** `supersedes` (w nowym rekordzie) oraz `superseded_by` (wymagane w rekordzie ze statusem `Superseded`).
+* **Statusy cyklu życia:** `Draft`, `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded`.
 
 ---
 
@@ -33,24 +42,25 @@ Wszystkie skrypty z pakietu `traceability` korzystają z tych samych struktur da
 
 ### 3.1 `build_traceability_graph.py` (`btdr-pro-graph`)
 
-Generuje graf powiązań dla całego zbioru rekordów lub wybranego wycinka, łącząc dotychczasową funkcję generowania grafu rekordów z profilami widoku, filtrami atrybutowymi oraz eksportem do narzędzi wizualizacji i przetwarzania.
+Generuje graf powiązań dla całego zbioru rekordów lub wybranego wycinka, zapewniając czyszczenie krawędzi wiszących po filtracji oraz deterministyczne, wolne od kolizji identyfikatory węzłów w formacie `mermaid` (z krótkim sufiksem SHA-256 przy konflikcie nazwy bazowej).
 
 #### Parametry CLI
 
 * `--records-dir` *(wymagany)* — ścieżka do katalogu z rekordami BtDR.
-* `--profile` — `direct` | `systems` | `end-to-end` | `all` (domyślnie: `all`).
+* `--profile` — `autonomous` | `direct` | `systems` | `end-to-end` | `all` (domyślnie: `all`).
 * `--format` — `json` | `dot` | `mermaid` (domyślnie: `json`).
-* `--types` — lista typów rekordów po przecinku (np. `BDR,ADR,TDR`).
-* `--statuses` — lista statusów po przecinku (np. `Accepted,Proposed`).
-* `--scope` — filtr zakresu, systemu lub inicjatywy.
+* `--types` — lista typów rekordów po przecinku (np. `BDR,SDR,ADR,TDR`).
+* `--statuses` — lista statusów cyklu życia po przecinku (np. `Draft,Proposed,Accepted,Rejected,Deprecated,Superseded`).
+* `--scope` — filtr zakresu przeszukujący pola `scope`, `layer`, `domain`, `system`, `tags`, `business_initiatives`, `regulatory_refs` oraz `owners`.
 * `--output` — plik docelowy (domyślnie `stdout`).
 
 #### Profile grafu
 
-* `direct` — wyłącznie bezpośrednie relacje sąsiednie (`keep_only_direct_edges`).
-* `systems` — zawężenie do warstw `system`, `component`, `service`.
-* `end-to-end` — pełna ścieżka powiązań (`keep_full_lineage_edges`).
-* `all` — pełny graf przed nałożeniem filtrów atrybutowych.
+* `autonomous` — samodzielne rekordy bez krawędzi między rekordami.
+* `direct` — ścieżki bezpośrednie (`BDR`, `ADR`, `TDR`) z pominięciem pośredniczącego `SDR`.
+* `systems` — relacje obejmujące warstwy/rekordy systemowe (`BDR`, `SDR`, `ADR`) bez `TDR`.
+* `end-to-end` — pełna ścieżka powiązań od intencji biznesowej (`BDR`) przez `SDR`/`ADR` po weryfikację `TDR`.
+* `all` — pełny graf przed nałożeniem dodatkowych filtrów.
 
 #### Przykłady użycia
 
@@ -75,7 +85,7 @@ python src/btdr_pro/traceability/build_traceability_graph.py \
 
 ### 3.2 `trace_btdr_lineage.py` (`btdr-pro-lineage`)
 
-Przeprowadza przechodzenie wszerz (BFS) z ochroną przed cyklami wokół pojedynczego rekordu (`--record-id`), wyznaczając odległość w przeskokach (`depth`) oraz relacje łączące węzły.
+Przeprowadza przechodzenie wszerz (BFS) z ochroną przed cyklami wokół pojedynczego rekordu (`--record-id`), wyznaczając odległość w przeskokach (`depth`) oraz relacje łączące węzły. Łączy krawędzie z `TraceabilityGraph` z relacjami z metadanych (`implements_bdr`, `implements_sdr`, `validates_bdr`, `validates_sdr`, `validates_adr`) i generuje unikalne identyfikatory węzłów w `mermaid`.
 
 #### Parametry CLI
 
@@ -86,36 +96,30 @@ Przeprowadza przechodzenie wszerz (BFS) z ochroną przed cyklami wokół pojedyn
 * `--format` — `text` | `json` | `mermaid` (domyślnie: `text`).
 * `--output` — plik docelowy (domyślnie `stdout`).
 
-#### Kierunki przechodzenia
-
-* `downstream` — krawędzie wychodzące (`source -> target`): elementy zależne lub rozwijające wskazany rekord.
-* `upstream` — krawędzie przychodzące (`source -> target`, gdzie `target` to bieżący węzeł): elementy nadrzędne lub źródłowe.
-* `both` — pełne otoczenie rekordu w obu kierunkach.
-
 #### Przykłady użycia
 
 ```bash
 # Śledzenie zależności w dół maksymalnie na 3 kroki w formacie tekstowym
 python src/btdr_pro/traceability/trace_btdr_lineage.py \
   --records-dir ./records \
-  --record-id ADR-014 \
+  --record-id ADR-0014 \
   --direction downstream \
   --max-depth 3
 
 # Diagram Mermaid wokół rekordu w obu kierunkach
 python src/btdr_pro/traceability/trace_btdr_lineage.py \
   --records-dir ./records \
-  --record-id BDR-002 \
+  --record-id BDR-0002 \
   --direction both \
   --format mermaid \
-  --output ./out/bdr-002-lineage.mmd
+  --output ./out/bdr-0002-lineage.mmd
 ```
 
 ---
 
 ### 3.3 `analyze_impact.py` (`btdr-pro-impact`)
 
-Symuluje skutki modyfikacji, zastąpienia (`supersede`) lub wycofania (`deprecate`) jednego lub wielu rekordów wzdłuż kaskady zależności potomnych (`downstream`). Wykrywa również zerwane powiązania (`broken_chains`), gdy krawędź wskazuje na nieistniejący w grafie węzeł docelowy.
+Symuluje skutki modyfikacji, zastąpienia (`supersede`) lub wycofania (`deprecate`) jednego lub wielu rekordów wzdłuż kaskady zależności potomnych (`downstream`). Uwzględnia również powiązania z metadanych (`implements_*`, `validates_*`), pomija rekordy ze statusem `Rejected` i wykrywa zerwane powiązania (`broken_chains`).
 
 #### Parametry CLI
 
@@ -129,7 +133,7 @@ Symuluje skutki modyfikacji, zastąpienia (`supersede`) lub wycofania (`deprecat
 #### Poziomy ryzyka i przerwane łańcuchy
 
 * `review` — standardowy przegląd rekordu zależnego (np. w trybie `modify` lub dla elementów już wycofanych).
-* `high` — w trybie `supersede` lub `deprecate` dla rekordów zależnych, które nie mają statusu `superseded`, `deprecated` ani `retired` (ryzyko utraty spójności lub osierocenia).
+* `high` — w trybie `supersede` lub `deprecate` dla aktywnych rekordów zależnych (innych niż `superseded`, `deprecated`, `retired`).
 * `broken_chains` — lista relacji `from -> to`, dla których węzeł docelowy nie występuje w załadowanym grafie.
 
 #### Przykłady użycia
@@ -138,41 +142,51 @@ Symuluje skutki modyfikacji, zastąpienia (`supersede`) lub wycofania (`deprecat
 # Analiza wpływu przy wycofaniu dwóch decyzji architektonicznych (raport Markdown)
 python src/btdr_pro/traceability/analyze_impact.py \
   --records-dir ./records \
-  --record-id ADR-010,ADR-011 \
+  --record-id ADR-0010,ADR-0011 \
   --mode deprecate \
   --format markdown \
-  --output ./out/impact-adr-010-011.md
+  --output ./out/impact-adr-0010-0011.md
 ```
 
 ---
 
 ### 3.4 `check_coverage_gaps.py` (`btdr-pro-coverage-gaps`)
 
-Audytuje graf pod kątem brakujących powiązań w łańcuchu decyzyjno-projektowym oraz niekompletnych wycofań rekordów. Pozwala egzekwować reguły w potokach CI/CD poprzez flagę `--fail-on-gaps`.
+Audytuje graf pod kątem brakujących powiązań w łańcuchu decyzyjno-projektowym (`BDR`, `SDR`, `ADR`, `TDR`) oraz niekompletnych wycofań rekordów. Pozwala dopasować reguły do profili BtDR (`autonomous`, `direct`, `systems`, `end-to-end`, `custom`) i egzekwować je w potokach CI/CD poprzez flagę `--fail-on-gaps`.
 
 #### Parametry CLI
 
 * `--records-dir` *(wymagany)* — ścieżka do katalogu z rekordami BtDR.
-* `--bdr-targets` — wymagane typy rekordów docelowych dla aktywnych `BDR` po przecinku (domyślnie: `SDR,ADR`).
-* `--adr-targets` — wymagane typy rekordów docelowych dla aktywnych `ADR` po przecinku (domyślnie: `TDR`).
+* `--profile` — `autonomous` | `direct` | `systems` | `end-to-end` | `custom` (domyślnie: `custom`).
+* `--bdr-targets` — opcjonalne nadpisanie wymaganych typów docelowych dla `BDR` (np. `SDR,ADR`).
+* `--sdr-targets` — opcjonalne nadpisanie wymaganych typów docelowych dla `SDR` (np. `ADR`).
+* `--adr-targets` — opcjonalne nadpisanie wymaganych typów docelowych dla `ADR` (np. `TDR`).
 * `--format` — `text` | `json` | `markdown` (domyślnie: `text`).
 * `--output` — plik docelowy (domyślnie `stdout`).
 * `--fail-on-gaps` — zwraca kod wyjścia `1`, jeśli wykryto co najmniej jedną lukę.
 
+#### Domyślne reguły dla profili
+
+* `autonomous` — brak wymogów powiązań między rejestrami (nadal sprawdzane następstwo dla wycofanych rekordów).
+* `direct` — `BDR` wymaga `ADR`.
+* `systems` — `BDR` wymaga `SDR,ADR`; `SDR` wymaga `ADR`.
+* `end-to-end` — `BDR` wymaga `SDR,ADR`; `SDR` wymaga `ADR`; `ADR` wymaga `TDR`.
+* `custom` — domyślnie `BDR` wymaga `SDR,ADR`, `ADR` wymaga `TDR`.
+
 #### Sprawdzane reguły
 
-1. `bdr_missing_downstream_coverage` *(severity: `error`)* — aktywny rekord `BDR` nie ma krawędzi do wszystkich typów z `--bdr-targets`.
-2. `adr_missing_downstream_coverage` *(severity: `warning`)* — aktywny rekord `ADR` nie ma krawędzi do wszystkich typów z `--adr-targets`.
-3. `retired_record_missing_successor` *(severity: `error`)* — rekord o statusie `superseded` lub `deprecated` nie posiada relacji wskazującej następcę (`superseded_by`, `replaced_by`, `supersedes` lub relacji zawierającej `supersed`/`replac`).
+1. `bdr_missing_downstream_coverage` *(severity: `error`)* — aktywny rekord `BDR` (inny niż `Rejected`, `Deprecated`, `Superseded`, `retired`) nie ma powiązań do wszystkich wymaganych typów.
+2. `sdr_missing_downstream_coverage` *(severity: `warning`)* — aktywny rekord `SDR` nie ma powiązań do wszystkich wymaganych typów.
+3. `adr_missing_downstream_coverage` *(severity: `warning`)* — aktywny rekord `ADR` nie ma powiązań do wszystkich wymaganych typów.
+4. `retired_record_missing_successor` *(severity: `error`)* — rekord o statusie `superseded` lub `deprecated` nie posiada relacji następstwa (`superseded_by`, `replaced_by`, `supersedes`) ani odpowiedniego wpisu w metadanych.
 
 #### Przykłady użycia
 
 ```bash
-# Audyt luk w CI/CD z blokadą pipeline'u przy wykryciu dowolnej luki
+# Audyt luk dla profilu end-to-end w CI/CD z blokadą pipeline'u
 python src/btdr_pro/traceability/check_coverage_gaps.py \
   --records-dir ./records \
-  --bdr-targets SDR,ADR \
-  --adr-targets TDR \
+  --profile end-to-end \
   --format markdown \
   --fail-on-gaps
 ```
@@ -181,7 +195,7 @@ python src/btdr_pro/traceability/check_coverage_gaps.py \
 
 ## 4. Typowy przepływ pracy (workflow) w pakiecie `traceability`
 
-1. **Audyt bieżącego stanu:** uruchom `check_coverage_gaps.py --fail-on-gaps`, aby wychwycić brakujące powiązania `BDR -> SDR/ADR`, `ADR -> TDR` oraz wycofane rekordy bez następcy.
+1. **Audyt bieżącego stanu:** uruchom `check_coverage_gaps.py --profile end-to-end --fail-on-gaps`, aby wychwycić brakujące powiązania oraz wycofane rekordy bez następcy.
 2. **Eksploracja konkretnej decyzji:** użyj `trace_btdr_lineage.py --direction both`, aby zobaczyć skąd wynika rekord i co na nim bazuje.
 3. **Symulacja zmiany przed PR/RFC:** uruchom `analyze_impact.py --mode supersede` (lub `deprecate`), aby ocenić rekordy wysokiego ryzyka i ewentualne `broken_chains`.
-4. **Generowanie artefaktów wizualnych i danych:** użyj `build_traceability_graph.py` (`json` dla dalszych skryptów, `mermaid` lub `dot` do dokumentacji i przeglądów).
+4. **Generowanie artefaktów wizualnych i danych:** użyj `build_traceability_graph.py` z wybranym profilem (`json` dla dalszych skryptów, `mermaid` lub `dot` do dokumentacji i przeglądów).
