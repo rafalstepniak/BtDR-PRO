@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Maps package identifiers to the canonical feature names declared in build-manifest.json.
 PACKAGE_FEATURE_MAP: dict[str, str] = {
     "core": "btdr.pro.core",
     "traceability": "btdr.pro.traceability",
@@ -26,7 +25,7 @@ PACKAGE_FEATURE_MAP: dict[str, str] = {
 
 
 class LicenseError(PermissionError):
-    """Raised when a license is missing, malformed, expired, or lacks a requested package."""
+    """Raised when a license is missing, malformed, expired, unsigned, or lacks a package."""
 
 
 @dataclass(frozen=True)
@@ -42,42 +41,59 @@ class LicenseInfo:
         if self.expires_at_utc is None:
             return False
         current = now or datetime.now(timezone.utc)
-        return current >= self.expires_at_utc
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        return current.astimezone(timezone.utc) >= self.expires_at_utc
+
+
+def _allow_unsigned_dev_mode() -> bool:
+    return os.environ.get("BTDR_PRO_ALLOW_UNSIGNED", "").strip().lower() in {"1", "true", "yes"}
 
 
 def _decode_raw_license(raw_value: str) -> tuple[dict[str, Any], str | None]:
-    # Support two inputs:
-    # 1) signed token '<base64_json>.<hex_hmac>',
-    # 2) raw JSON object (useful for local development and automated tests).
     trimmed = raw_value.strip()
     if not trimmed:
         raise LicenseError("License key is empty.")
 
     if "." in trimmed and not trimmed.startswith("{"):
         payload_b64, signature_hex = trimmed.split(".", 1)
-        # Restore Base64 padding so URL-safe tokens decode cleanly even if '=' was trimmed.
         padded = payload_b64 + "=" * (-len(payload_b64) % 4)
         try:
             decoded_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
             payload = json.loads(decoded_bytes.decode("utf-8"))
         except Exception as exc:
             raise LicenseError("Malformed encoded license token.") from exc
+        if not isinstance(payload, dict):
+            raise LicenseError("License token payload must be a JSON object.")
         return payload, signature_hex
 
     try:
         payload = json.loads(trimmed)
     except json.JSONDecodeError as exc:
         raise LicenseError("License key is neither valid JSON nor a signed token.") from exc
+    if not isinstance(payload, dict):
+        raise LicenseError("License payload must be a JSON object.")
 
-    sig = payload.get("signature") if isinstance(payload, dict) else None
-    return payload, sig if isinstance(sig, str) else None
+    sig = payload.get("signature")
+    payload_without_sig = {k: v for k, v in payload.items() if k != "signature"}
+    return payload_without_sig, sig if isinstance(sig, str) else None
 
 
-def _verify_signature(payload: dict[str, Any], signature_hex: str | None, secret: str | None) -> bool:
-    # When a signing secret is configured, enforce a valid HMAC-SHA256 signature.
-    # Without a secret, only structural and expiration checks are performed (dev/offline mode).
+def _verify_signature(
+    payload: dict[str, Any],
+    signature_hex: str | None,
+    secret: str | None,
+    *,
+    require_signature: bool,
+) -> bool:
     if not secret:
+        if require_signature and not _allow_unsigned_dev_mode():
+            raise LicenseError(
+                "BTDR_PRO_LICENSE_SECRET is required for signed commercial licenses "
+                "(set BTDR_PRO_ALLOW_UNSIGNED=1 only for local dev/tests)."
+            )
         return False
+
     if not signature_hex:
         raise LicenseError("Signature verification is enabled, but the license is unsigned.")
 
@@ -89,8 +105,6 @@ def _verify_signature(payload: dict[str, Any], signature_hex: str | None, secret
 
 
 def _extract_packages(payload: dict[str, Any]) -> frozenset[str]:
-    # Licenses may list packages directly ('packages': ['lifecycle'])
-    # or declare manifest feature strings ('features': ['btdr.pro.lifecycle']).
     packages: set[str] = {"core"}
 
     raw_pkgs = payload.get("packages")
@@ -129,32 +143,37 @@ def load_license(
     license_key: str | None = None,
     license_file: Path | None = None,
     signing_secret: str | None = None,
+    *,
+    require_signature: bool = True,
+    now: datetime | None = None,
 ) -> LicenseInfo:
-    # License resolution order: explicit key/argument -> explicit/env file -> env license key.
     raw_source = license_key
-    resolved_file = license_file or (
-        Path(os.environ["BTDR_PRO_LICENSE_FILE"]) if os.environ.get("BTDR_PRO_LICENSE_FILE") else None
-    )
+    env_file = os.environ.get("BTDR_PRO_LICENSE_FILE")
+    resolved_file = license_file or (Path(env_file) if env_file else None)
 
     if not raw_source and resolved_file:
-        if not resolved_file.is_file():
-            raise LicenseError(f"License file not found: {resolved_file}")
-        raw_source = resolved_file.read_text(encoding="utf-8")
+        resolved_path = resolved_file.resolve()
+        if not resolved_path.is_file():
+            raise LicenseError(f"License file not found: {resolved_path}")
+        raw_source = resolved_path.read_text(encoding="utf-8")
 
     if not raw_source:
         raw_source = os.environ.get("BTDR_PRO_LICENSE_KEY")
 
     if not raw_source:
         raise LicenseError(
-            "BtDR-PRO license not found. Set BTDR_PRO_LICENSE_KEY, BTDR_PRO_LICENSE_FILE, or pass --license-file."
+            "BtDR-PRO license not found. Set BTDR_PRO_LICENSE_KEY, "
+            "BTDR_PRO_LICENSE_FILE, or pass --license-file."
         )
 
     payload, signature_hex = _decode_raw_license(raw_source)
-    if not isinstance(payload, dict):
-        raise LicenseError("License payload must be a JSON object.")
-
     secret = signing_secret if signing_secret is not None else os.environ.get("BTDR_PRO_LICENSE_SECRET")
-    verified = _verify_signature(payload=payload, signature_hex=signature_hex, secret=secret)
+    verified = _verify_signature(
+        payload=payload,
+        signature_hex=signature_hex,
+        secret=secret,
+        require_signature=require_signature,
+    )
 
     expires_at = _parse_expiration(payload.get("expires_at"))
     info = LicenseInfo(
@@ -166,8 +185,7 @@ def load_license(
         raw_payload=payload,
     )
 
-    # Check expiration immediately on load so expired licenses are rejected early.
-    if info.is_expired():
+    if info.is_expired(now=now):
         raise LicenseError(
             f"License '{info.license_id}' expired on {info.expires_at_utc.isoformat()}."
         )
@@ -175,23 +193,40 @@ def load_license(
     return info
 
 
-def has_package(package_id: str, license_info: LicenseInfo | None = None) -> bool:
-    normalized = package_id.strip().lower()
-    if normalized == "core":
+def has_package(
+    package_id: str,
+    license_info: LicenseInfo | None = None,
+    *,
+    require_signature: bool = True,
+    now: datetime | None = None,
+) -> bool:
+    try:
+        require_package(
+            package_id,
+            license_info=license_info,
+            require_signature=require_signature,
+            now=now,
+        )
         return True
-    info = license_info or load_license()
-    if info.is_expired():
+    except LicenseError:
         return False
-    return normalized in info.allowed_packages
 
 
-def require_package(package_id: str, license_info: LicenseInfo | None = None) -> LicenseInfo:
-    # Shared entitlement gate invoked by feature packages before running PRO operations.
+def require_package(
+    package_id: str,
+    license_info: LicenseInfo | None = None,
+    *,
+    require_signature: bool = True,
+    now: datetime | None = None,
+) -> LicenseInfo:
     normalized = package_id.strip().lower()
-    info = license_info or load_license()
-    if info.is_expired():
+    info = license_info or load_license(require_signature=require_signature, now=now)
+
+    if info.is_expired(now=now):
         raise LicenseError(f"License '{info.license_id}' has expired.")
-    if normalized != "core" and normalized not in info.allowed_packages:
+    if require_signature and not info.signature_verified:
+        raise LicenseError(f"License '{info.license_id}' is not cryptographically verified.")
+    if normalized not in info.allowed_packages:
         feature_name = PACKAGE_FEATURE_MAP.get(normalized, f"btdr.pro.{normalized}")
         raise LicenseError(
             f"Package '{normalized}' is not licensed (requires feature: {feature_name})."
@@ -203,33 +238,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Validate a BtDR-PRO license and verify package entitlements."
     )
-    parser.add_argument(
-        "--license-file",
-        type=Path,
-        default=None,
-        help="Path to the license file",
-    )
+    parser.add_argument("--license-file", type=Path, default=None, help="Path to the license file")
     parser.add_argument(
         "--check-package",
         type=str,
         default=None,
-        help="Optional package name to verify (e.g., traceability, governance, lifecycle, reporting)",
+        help="Optional package name to verify (e.g., core, traceability)",
     )
     parser.add_argument(
-        "--json",
+        "--allow-unsigned",
         action="store_true",
-        help="Output verification result as JSON",
+        help="Allow unsigned licenses in local dev/test mode",
     )
+    parser.add_argument("--json", action="store_true", help="Output verification result as JSON")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    require_sig = not args.allow_unsigned
 
     try:
-        info = load_license(license_file=args.license_file)
-        if args.check_package:
-            require_package(args.check_package, info)
+        info = load_license(license_file=args.license_file, require_signature=require_sig)
+        pkg = args.check_package or "core"
+        require_package(pkg, info, require_signature=require_sig)
 
         result = {
             "valid": True,
@@ -238,15 +270,14 @@ def main(argv: list[str] | None = None) -> int:
             "expires_at_utc": info.expires_at_utc.isoformat() if info.expires_at_utc else None,
             "allowed_packages": sorted(info.allowed_packages),
             "signature_verified": info.signature_verified,
-            "checked_package": args.check_package,
+            "checked_package": pkg,
         }
         if args.json:
             sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         else:
             print(f"License valid: {info.license_id} ({info.customer})")
             print(f"Active packages: {', '.join(sorted(info.allowed_packages))}")
-            if args.check_package:
-                print(f"Package access '{args.check_package}': OK")
+            print(f"Package access '{pkg}': OK")
     except LicenseError as exc:
         if args.json:
             sys.stdout.write(json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False) + "\n")
