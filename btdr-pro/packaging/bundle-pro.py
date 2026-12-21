@@ -139,6 +139,7 @@ def collect_files(
     include_docs: list[str],
     include_tests: bool,
 ) -> list[Path]:
+    root_resolved = repo_root.resolve()
     rel_paths: list[str] = []
 
     shared_core = manifest.get("shared_core") or {}
@@ -151,19 +152,26 @@ def collect_files(
         if include_tests:
             for test_entry in pkg_cfg.get("test_suites") or []:
                 target, target_posix = _resolve_inside_repo(repo_root, test_entry)
+                _validate_open_artifact_guard(target_posix, manifest)
                 if target.is_dir():
                     for file_path in sorted(target.rglob("*")):
                         if file_path.is_file():
-                            child_posix = file_path.resolve().relative_to(repo_root.resolve()).as_posix()
+                            child_posix = file_path.resolve().relative_to(root_resolved).as_posix()
+                            _validate_open_artifact_guard(child_posix, manifest)
                             rel_paths.append(child_posix)
                 else:
                     rel_paths.append(target_posix)
 
-    rel_paths.extend(include_docs)
+    for doc_entry in include_docs:
+        _, doc_posix = _resolve_inside_repo(repo_root, doc_entry)
+        _validate_open_artifact_guard(doc_posix, manifest)
+        rel_paths.append(doc_posix)
 
     license_file = manifest.get("license_file")
     if isinstance(license_file, str) and license_file.strip():
-        rel_paths.append(license_file.strip())
+        _, lic_posix = _resolve_inside_repo(repo_root, license_file.strip())
+        _validate_open_artifact_guard(lic_posix, manifest)
+        rel_paths.append(lic_posix)
 
     exclude_globs = [str(g) for g in (manifest.get("exclude_globs") or [])]
     unique_rel_paths = list(dict.fromkeys(rel_paths))
@@ -247,6 +255,10 @@ def build_bundle(
 
     if archive_format:
         archive_base = output_dir / bundle_slug
+        ext = ".zip" if archive_format == "zip" else ".tar.gz"
+        existing_archive = Path(f"{archive_base}{ext}")
+        if existing_archive.exists():
+            existing_archive.unlink()
         archive_path = shutil.make_archive(
             base_name=str(archive_base),
             format=archive_format,
