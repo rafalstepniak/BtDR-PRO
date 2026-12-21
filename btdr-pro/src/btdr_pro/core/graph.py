@@ -58,9 +58,49 @@ class TraceabilityGraph:
     nodes: list[GraphNode] = field(default_factory=list)
     edges: list[GraphEdge] = field(default_factory=list)
 
+    _nodes_by_id: dict[str, GraphNode] = field(default_factory=dict, init=False, repr=False)
+    _out_edges: dict[str, list[GraphEdge]] = field(default_factory=dict, init=False, repr=False)
+    _in_edges: dict[str, list[GraphEdge]] = field(default_factory=dict, init=False, repr=False)
+    _index_dirty: bool = field(default=True, init=False, repr=False)
+
+    def invalidate_index(self) -> None:
+        self._index_dirty = True
+
+    def _ensure_index(self) -> None:
+        if not self._index_dirty:
+            return
+        nodes_by_id: dict[str, GraphNode] = {}
+        out_edges: dict[str, list[GraphEdge]] = {}
+        in_edges: dict[str, list[GraphEdge]] = {}
+
+        for node in self.nodes:
+            nodes_by_id[node.id] = node
+
+        for edge in self.edges:
+            out_edges.setdefault(edge.source, []).append(edge)
+            in_edges.setdefault(edge.target, []).append(edge)
+
+        self._nodes_by_id = nodes_by_id
+        self._out_edges = out_edges
+        self._in_edges = in_edges
+        self._index_dirty = False
+
+    def get_node(self, node_id: str) -> GraphNode | None:
+        self._ensure_index()
+        return self._nodes_by_id.get(node_id)
+
+    def outgoing_edges(self, node_id: str) -> list[GraphEdge]:
+        self._ensure_index()
+        return list(self._out_edges.get(node_id, ()))
+
+    def incoming_edges(self, node_id: str) -> list[GraphEdge]:
+        self._ensure_index()
+        return list(self._in_edges.get(node_id, ()))
+
+    def evolution_edges(self) -> list[GraphEdge]:
+        return [e for e in self.edges if e.relation_type in EVOLUTION_KEYS]
+
     def clone(self) -> TraceabilityGraph:
-        # Clone nodes and edges including shallow copies of node metadata so
-        # profile filtering does not mutate the input graph in place.
         cloned_nodes = [
             GraphNode(
                 id=n.id,
@@ -79,13 +119,19 @@ class TraceabilityGraph:
         return TraceabilityGraph(nodes=cloned_nodes, edges=cloned_edges)
 
     def _prune_edges_to_existing_nodes(self) -> None:
-        valid_ids = {n.id for n in self.nodes}
-        self.edges = [e for e in self.edges if e.source in valid_ids and e.target in valid_ids]
+        self._ensure_index()
+        valid_ids = self._nodes_by_id
+        self.edges = [
+            e for e in self.edges if e.source in valid_ids and e.target in valid_ids
+        ]
+        self.invalidate_index()
 
     def keep_only_direct_edges(self) -> None:
-        # Direct profile: keep direct relationships excluding edges involving SDR records.
         sdr_ids = {n.id for n in self.nodes if (n.record_type or "").upper() == "SDR"}
-        self.edges = [e for e in self.edges if e.source not in sdr_ids and e.target not in sdr_ids]
+        self.edges = [
+            e for e in self.edges if e.source not in sdr_ids and e.target not in sdr_ids
+        ]
+        self.invalidate_index()
 
     def filter_by_layers(self, allowed_layers: Iterable[str]) -> None:
         normalized_layers = {layer.strip().lower() for layer in allowed_layers if layer}
@@ -97,10 +143,10 @@ class TraceabilityGraph:
             if ((n.layer or "").lower() in normalized_layers)
             or ((n.record_type or "").lower() in normalized_layers)
         ]
+        self.invalidate_index()
         self._prune_edges_to_existing_nodes()
 
     def keep_full_lineage_edges(self) -> None:
-        # End-to-end profile: retain all edges connecting remaining nodes.
         self._prune_edges_to_existing_nodes()
 
     def filter_nodes(
@@ -134,6 +180,7 @@ class TraceabilityGraph:
             kept.append(node)
 
         self.nodes = kept
+        self.invalidate_index()
         self._prune_edges_to_existing_nodes()
 
 
@@ -167,8 +214,7 @@ def build_graph_from_records(records: Iterable[Any]) -> TraceabilityGraph:
             seen_edge_keys.add(key)
             edges.append(GraphEdge(source=src, target=dst, relation_type=rel))
 
-    record_list = list(records)
-    for rec in record_list:
+    for rec in records:
         if isinstance(rec, dict):
             rec_id = str(rec.get("id") or "").strip()
             rtype = str(rec.get("record_type") or rec.get("type") or "").upper()
