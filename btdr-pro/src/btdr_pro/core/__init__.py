@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from .graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
@@ -26,8 +27,9 @@ def open_session(
     *,
     recursive: bool = True,
     require_signature: bool = True,
+    now: datetime | None = None,
 ) -> BtdrSession:
-    info = require_package(package, require_signature=require_signature)
+    info = require_package(package, require_signature=require_signature, now=now)
     records = load_btdr_records(records_dir, recursive=recursive)
     graph = build_graph_from_records(records)
     return BtdrSession(license_info=info, records=records, graph=graph)
