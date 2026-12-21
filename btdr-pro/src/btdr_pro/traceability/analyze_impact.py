@@ -10,7 +10,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.graph import EVOLUTION_KEYS, GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_CHANGE_MODES = ("modify", "supersede", "deprecate")
@@ -18,33 +19,38 @@ SUPPORTED_FORMATS = ("text", "json", "markdown")
 
 RETIRED_STATUSES = {"superseded", "deprecated", "retired"}
 INACTIVE_STATUSES = {"rejected"}
+LINKAGE_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
 
 
-def _collect_downstream_edges(graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> list[GraphEdge]:
-    # Include graph edges and downstream views of node metadata references
-    # (implements_bdr, implements_sdr, validates_bdr, validates_sdr, validates_adr).
-    edges: list[GraphEdge] = list(graph.edges)
-    seen = {(e.source, e.target, e.relation_type) for e in edges}
+def _collect_downstream_edges(
+    graph: TraceabilityGraph,
+    node_map: dict[str, GraphNode],
+    include_evolution: bool,
+) -> list[GraphEdge]:
+    edges: list[GraphEdge] = []
+    seen: set[tuple[str, str, str | None]] = set()
+
+    for edge in graph.edges:
+        if not include_evolution and edge.relation_type in EVOLUTION_KEYS:
+            continue
+        key = (edge.source, edge.target, edge.relation_type)
+        if key not in seen:
+            seen.add(key)
+            edges.append(edge)
 
     for node in graph.nodes:
-        meta = getattr(node, "metadata", None) or getattr(node, "attributes", None) or {}
-        if not isinstance(meta, dict):
-            continue
-        for key in ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr"):
+        meta = node.metadata if isinstance(node.metadata, dict) else {}
+        for key in LINKAGE_KEYS:
             raw_parents = meta.get(key)
             parents = [raw_parents] if isinstance(raw_parents, str) else list(raw_parents or [])
             for parent_id in parents:
                 if isinstance(parent_id, str) and parent_id.strip() and parent_id in node_map:
-                    edge_key = (parent_id.strip(), node.id, f"{key}_downstream")
-                    if edge_key not in seen:
-                        seen.add(edge_key)
-                        edges.append(
-                            GraphEdge(
-                                source=parent_id.strip(),
-                                target=node.id,
-                                relation_type=f"{key}_downstream",
-                            )
-                        )
+                    parent = parent_id.strip()
+                    rel = f"{key}_downstream"
+                    key_tuple = (parent, node.id, rel)
+                    if key_tuple not in seen:
+                        seen.add(key_tuple)
+                        edges.append(GraphEdge(source=parent, target=node.id, relation_type=rel))
     return edges
 
 
@@ -53,18 +59,20 @@ def analyze_impact(
     target_ids: list[str],
     change_mode: str = "modify",
     max_depth: int | None = None,
+    include_evolution: bool = False,
 ) -> dict[str, Any]:
-    # Traverse downstream dependencies from target records to identify items requiring
-    # review, lifecycle action, or remediation of broken relationship chains.
     if change_mode not in SUPPORTED_CHANGE_MODES:
         raise ValueError(f"Unsupported change mode: {change_mode}")
+    if max_depth is not None and max_depth < 0:
+        raise ValueError("max_depth cannot be negative.")
 
-    node_map: dict[str, GraphNode] = {node.id: node for node in graph.nodes}
+    graph._ensure_index()
+    node_map = graph._nodes_by_id
     missing_targets = [tid for tid in target_ids if tid not in node_map]
     if missing_targets:
         raise KeyError(f"Records not found in graph: {', '.join(missing_targets)}")
 
-    all_edges = _collect_downstream_edges(graph, node_map)
+    all_edges = _collect_downstream_edges(graph, node_map, include_evolution=include_evolution)
     outgoing: dict[str, list[GraphEdge]] = {}
     for edge in all_edges:
         outgoing.setdefault(edge.source, []).append(edge)
@@ -86,13 +94,7 @@ def analyze_impact(
 
             if next_id not in node_map:
                 broken_chains.append(
-                    {
-                        "from": current_id,
-                        "to": next_id,
-                        "relation": relation,
-                        "depth": depth + 1,
-                        "reason": "target_missing_in_graph",
-                    }
+                    {"from": current_id, "to": next_id, "relation": relation, "depth": depth + 1, "reason": "target_missing_in_graph"}
                 )
                 continue
 
@@ -108,7 +110,6 @@ def analyze_impact(
             if next_id not in visited:
                 visited.add(next_id)
                 queue.append((next_id, depth + 1))
-
                 impacted_items.append(
                     {
                         "id": next_id,
@@ -126,6 +127,7 @@ def analyze_impact(
         "targets": target_ids,
         "change_mode": change_mode,
         "max_depth": max_depth,
+        "include_evolution": include_evolution,
         "summary": {
             "targets_count": len(target_ids),
             "impacted_count": len(impacted_items),
@@ -140,10 +142,8 @@ def analyze_impact(
 def format_report(report: dict[str, Any], output_format: str) -> str:
     if output_format == "json":
         return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-
     summary = report["summary"]
     targets_str = ", ".join(report["targets"])
-
     if output_format == "markdown":
         lines = [
             "# BtDR-PRO Impact Analysis Report",
@@ -166,24 +166,15 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
                     f"| `{item['id']}` | {item['record_type']} | {item['status'] or '-'} | "
                     f"{item['depth']} | **{item['risk']}** | `{item['caused_by']}` --({item['relation']})--> |"
                 )
-
         if report["broken_chains"]:
             lines.extend(["", "## Broken Relationship Chains"])
             for chain in report["broken_chains"]:
-                lines.append(
-                    f"- `{chain['from']}` --({chain['relation']})--> `{chain['to']}` (depth {chain['depth']})"
-                )
-
+                lines.append(f"- `{chain['from']}` --({chain['relation']})--> `{chain['to']}` (depth {chain['depth']})")
         return "\n".join(lines) + "\n"
-
     if output_format == "text":
         lines = [
             f"Target records: {targets_str} (mode: {report['change_mode']})",
-            (
-                f"Impacted: {summary['impacted_count']} | "
-                f"High risk: {summary['high_risk_count']} | "
-                f"Broken chains: {summary['broken_chains_count']}"
-            ),
+            f"Impacted: {summary['impacted_count']} | High risk: {summary['high_risk_count']} | Broken chains: {summary['broken_chains_count']}",
             "",
             "Items to review:",
         ]
@@ -193,14 +184,10 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
                 f"depth={item['depth']}, via={item['caused_by']} [{item['relation']}])"
             )
         if report["broken_chains"]:
-            lines.append("")
-            lines.append("Broken chains:")
+            lines.append("", "Broken chains:")
             for chain in report["broken_chains"]:
-                lines.append(
-                    f"  - {chain['from']} --({chain['relation']})--> {chain['to']} (missing target node)"
-                )
+                lines.append(f"  - {chain['from']} --({chain['relation']})--> {chain['to']} (missing target node)")
         return "\n".join(lines) + "\n"
-
     raise ValueError(f"Unsupported report format: {output_format}")
 
 
@@ -223,50 +210,25 @@ def parse_target_ids(raw_values: list[str]) -> list[str]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Analyze downstream impact when modifying, superseding, or deprecating BtDR-PRO records."
-    )
-    parser.add_argument("--records-dir", type=Path, required=True, help="Path to the directory containing BtDR records")
-    parser.add_argument(
-        "--record-id",
-        dest="record_ids",
-        type=str,
-        action="append",
-        required=True,
-        help="Target record ID (can be passed multiple times or comma-separated)",
-    )
-    parser.add_argument(
-        "--mode",
-        dest="change_mode",
-        choices=SUPPORTED_CHANGE_MODES,
-        default="modify",
-        help="Change scenario: modify, supersede, or deprecate",
-    )
-    parser.add_argument("--max-depth", type=int, default=None, help="Maximum downstream impact depth")
-    parser.add_argument(
-        "--format",
-        dest="output_format",
-        choices=SUPPORTED_FORMATS,
-        default="text",
-        help="Report format: text, json, or markdown",
-    )
-    parser.add_argument("--output", type=Path, default=None, help="Optional output file path (defaults to stdout)")
+    parser = argparse.ArgumentParser(description="Analyze downstream impact for BtDR-PRO records.")
+    parser.add_argument("--records-dir", type=Path, required=True)
+    parser.add_argument("--record-id", dest="record_ids", type=str, action="append", required=True)
+    parser.add_argument("--mode", dest="change_mode", choices=SUPPORTED_CHANGE_MODES, default="modify")
+    parser.add_argument("--max-depth", type=int, default=None)
+    parser.add_argument("--include-evolution", action="store_true", help="Include supersedes/superseded_by edges")
+    parser.add_argument("--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--allow-unsigned", action="store_true")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-
     try:
-        if args.max_depth is not None and args.max_depth < 0:
-            raise ValueError("--max-depth cannot be negative.")
-        if not args.records_dir.exists():
-            raise FileNotFoundError(f"Records directory does not exist: {args.records_dir}")
-
+        require_package("traceability", require_signature=not args.allow_unsigned)
         target_ids = parse_target_ids(args.record_ids)
         if not target_ids:
             raise ValueError("Provide at least one valid --record-id.")
-
         records = load_btdr_records(args.records_dir)
         graph = build_graph_from_records(records)
         report = analyze_impact(
@@ -274,13 +236,12 @@ def main(argv: list[str] | None = None) -> int:
             target_ids=target_ids,
             change_mode=args.change_mode,
             max_depth=args.max_depth,
+            include_evolution=args.include_evolution,
         )
-        rendered = format_report(report=report, output_format=args.output_format)
-        write_output(rendered, args.output)
-    except (FileNotFoundError, KeyError, ValueError) as exc:
+        write_output(format_report(report, args.output_format), args.output)
+    except (FileNotFoundError, NotADirectoryError, KeyError, ValueError, LicenseError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-
     return 0
 
 
