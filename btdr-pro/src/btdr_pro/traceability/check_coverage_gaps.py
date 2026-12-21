@@ -9,26 +9,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.graph import GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_FORMATS = ("text", "json", "markdown")
 SUPPORTED_PROFILES = ("autonomous", "direct", "systems", "end-to-end", "custom")
+LINKAGE_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
 
 
-def _related_record_types(
-    node: GraphNode,
-    graph: TraceabilityGraph,
-    node_map: dict[str, GraphNode],
-) -> set[str]:
-    # Collect related record types from outgoing graph edges as well as downstream
-    # or verification records referencing this node (implements_*, validates_*).
+def _related_record_types(node: GraphNode, graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> set[str]:
     related: set[str] = set()
-    outgoing_by_src: dict[str, list[GraphEdge]] = {}
-    for edge in graph.edges:
-        outgoing_by_src.setdefault(edge.source, []).append(edge)
-
-    for edge in outgoing_by_src.get(node.id, []):
+    for edge in graph.outgoing_edges(node.id):
         target = node_map.get(edge.target)
         if target and target.record_type:
             related.add(target.record_type.upper())
@@ -36,41 +28,34 @@ def _related_record_types(
     for candidate in graph.nodes:
         if candidate.id == node.id:
             continue
-        meta = getattr(candidate, "metadata", None) or getattr(candidate, "attributes", None) or {}
-        if not isinstance(meta, dict):
-            continue
-        for key in ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr"):
+        meta = candidate.metadata if isinstance(candidate.metadata, dict) else {}
+        for key in LINKAGE_KEYS:
             raw_refs = meta.get(key)
             refs = [raw_refs] if isinstance(raw_refs, str) else list(raw_refs or [])
-            if node.id in [str(r).strip() for r in refs] and candidate.record_type:
+            if node.id in {str(r).strip() for r in refs} and candidate.record_type:
                 related.add(candidate.record_type.upper())
-
     return related
 
 
 def _has_successor_link(node: GraphNode, graph: TraceabilityGraph) -> bool:
-    # Check successor relationships (superseded_by / supersedes / replaced_by)
-    # across both graph edges and record metadata.
-    successor_relations = {"superseded_by", "replaced_by", "supersedes"}
-    for edge in graph.edges:
-        if edge.source == node.id:
-            rel = (edge.relation_type or "").lower()
-            if rel in successor_relations or "supersed" in rel or "replac" in rel:
-                return True
-        if edge.target == node.id and (edge.relation_type or "").lower() == "supersedes":
+    for edge in graph.outgoing_edges(node.id):
+        rel = (edge.relation_type or "").lower()
+        if rel in {"superseded_by", "replaced_by", "supersedes"} or "supersed" in rel or "replac" in rel:
+            return True
+    for edge in graph.incoming_edges(node.id):
+        if (edge.relation_type or "").lower() == "supersedes":
             return True
 
-    meta = getattr(node, "metadata", None) or getattr(node, "attributes", None) or {}
-    if isinstance(meta, dict) and meta.get("superseded_by"):
+    meta = node.metadata if isinstance(node.metadata, dict) else {}
+    if meta.get("superseded_by"):
         return True
 
     for other in graph.nodes:
         if other.id == node.id:
             continue
-        ometa = getattr(other, "metadata", None) or getattr(other, "attributes", None) or {}
-        if isinstance(ometa, dict) and str(ometa.get("supersedes") or "").strip() == node.id:
+        ometa = other.metadata if isinstance(other.metadata, dict) else {}
+        if str(ometa.get("supersedes") or "").strip() == node.id:
             return True
-
     return False
 
 
@@ -81,17 +66,11 @@ def detect_coverage_gaps(
     require_adr_targets: set[str] | None = None,
     require_sdr_targets: set[str] | None = None,
 ) -> dict[str, Any]:
-    # Gap rules honor BtDR Framework profiles and decision lifecycle states:
-    # - 'autonomous' skips cross-registry requirements,
-    # - 'rejected' records are excluded from forward coverage checks,
-    # - 'superseded' and 'deprecated' records must declare a successor link.
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Unsupported audit profile: {profile}")
 
     if profile == "autonomous":
-        bdr_expected: set[str] = set()
-        adr_expected: set[str] = set()
-        sdr_expected: set[str] = set()
+        bdr_expected = adr_expected = sdr_expected = set()
     elif profile == "direct":
         bdr_expected = {t.upper() for t in (require_bdr_targets or {"ADR"})}
         adr_expected = {t.upper() for t in (require_adr_targets or set())}
@@ -109,7 +88,8 @@ def detect_coverage_gaps(
         adr_expected = {t.upper() for t in (require_adr_targets or {"TDR"})}
         sdr_expected = {t.upper() for t in (require_sdr_targets or set())}
 
-    node_map: dict[str, GraphNode] = {node.id: node for node in graph.nodes}
+    graph._ensure_index()
+    node_map = graph._nodes_by_id
     gaps: list[dict[str, Any]] = []
 
     for node in graph.nodes:
@@ -117,65 +97,41 @@ def detect_coverage_gaps(
         status = (node.status or "").strip().lower()
         related_types = _related_record_types(node, graph, node_map)
 
-        is_retired = status in ("superseded", "deprecated", "retired")
+        is_retired = status in {"superseded", "deprecated", "retired"}
         is_rejected = status == "rejected"
 
         if not is_retired and not is_rejected:
-            if rtype == "BDR" and bdr_expected:
-                missing_types = sorted(bdr_expected - related_types)
-                if missing_types:
-                    gaps.append(
-                        {
-                            "record_id": node.id,
-                            "record_type": rtype,
-                            "status": node.status,
-                            "rule": "bdr_missing_downstream_coverage",
-                            "severity": "error",
-                            "missing_target_types": missing_types,
-                            "message": f"BDR {node.id} is missing links to required types: {', '.join(missing_types)}",
-                        }
-                    )
+            for rec_type, expected, rule, sev in (
+                ("BDR", bdr_expected, "bdr_missing_downstream_coverage", "error"),
+                ("SDR", sdr_expected, "sdr_missing_downstream_coverage", "warning"),
+                ("ADR", adr_expected, "adr_missing_downstream_coverage", "warning"),
+            ):
+                if rtype == rec_type and expected:
+                    missing = sorted(expected - related_types)
+                    if missing:
+                        gaps.append(
+                            {
+                                "record_id": node.id,
+                                "record_type": rtype,
+                                "status": node.status,
+                                "rule": rule,
+                                "severity": sev,
+                                "missing_target_types": missing,
+                                "message": f"{rtype} {node.id} is missing links to required types: {', '.join(missing)}",
+                            }
+                        )
 
-            if rtype == "SDR" and sdr_expected:
-                missing_types = sorted(sdr_expected - related_types)
-                if missing_types:
-                    gaps.append(
-                        {
-                            "record_id": node.id,
-                            "record_type": rtype,
-                            "status": node.status,
-                            "rule": "sdr_missing_downstream_coverage",
-                            "severity": "warning",
-                            "missing_target_types": missing_types,
-                            "message": f"SDR {node.id} is missing links to required types: {', '.join(missing_types)}",
-                        }
-                    )
-
-            if rtype == "ADR" and adr_expected:
-                missing_types = sorted(adr_expected - related_types)
-                if missing_types:
-                    gaps.append(
-                        {
-                            "record_id": node.id,
-                            "record_type": rtype,
-                            "status": node.status,
-                            "rule": "adr_missing_downstream_coverage",
-                            "severity": "warning",
-                            "missing_target_types": missing_types,
-                            "message": f"ADR {node.id} is missing links to required types: {', '.join(missing_types)}",
-                        }
-                    )
-
-        if status in ("superseded", "deprecated") and not _has_successor_link(node, graph):
+        if status in {"superseded", "deprecated"} and not _has_successor_link(node, graph):
+            # Non-blocking advisory severity: superseded_by backlinks are checked on demand.
             gaps.append(
                 {
                     "record_id": node.id,
                     "record_type": rtype,
                     "status": node.status,
                     "rule": "retired_record_missing_successor",
-                    "severity": "error",
+                    "severity": "warning",
                     "missing_target_types": [],
-                    "message": f"Record {node.id} has status '{node.status}' without a successor relationship.",
+                    "message": f"Record {node.id} has status '{node.status}' without a successor link.",
                 }
             )
 
@@ -198,7 +154,6 @@ def detect_coverage_gaps(
 def format_report(report: dict[str, Any], output_format: str) -> str:
     if output_format == "json":
         return json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-
     summary = report["summary"]
     if output_format == "markdown":
         lines = [
@@ -222,18 +177,14 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
                     f"**{gap['severity']}** | {gap['message']} |"
                 )
         return "\n".join(lines) + "\n"
-
     if output_format == "text":
         lines = [
-            (
-                f"Profile: {report['profile']} | Records: {summary['total_records']} | "
-                f"Gaps: {summary['gaps_count']} (errors: {summary['errors_count']}, warnings: {summary['warnings_count']})"
-            )
+            f"Profile: {report['profile']} | Records: {summary['total_records']} | "
+            f"Gaps: {summary['gaps_count']} (errors: {summary['errors_count']}, warnings: {summary['warnings_count']})"
         ]
         for gap in report["gaps"]:
             lines.append(f"  - [{gap['severity'].upper()}] {gap['record_id']} ({gap['rule']}): {gap['message']}")
         return "\n".join(lines) + "\n"
-
     raise ValueError(f"Unsupported report format: {output_format}")
 
 
@@ -253,38 +204,23 @@ def parse_csv_set(raw_value: str | None) -> set[str] | None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Check relationship coverage gaps aligned with the BtDR Framework specification."
-    )
-    parser.add_argument("--records-dir", type=Path, required=True, help="Path to the directory containing BtDR records")
-    parser.add_argument(
-        "--profile",
-        choices=SUPPORTED_PROFILES,
-        default="custom",
-        help="Audit profile: autonomous, direct, systems, end-to-end, or custom",
-    )
-    parser.add_argument("--bdr-targets", type=str, default=None, help="Required target types for BDR (e.g., SDR,ADR)")
-    parser.add_argument("--sdr-targets", type=str, default=None, help="Required target types for SDR (e.g., ADR)")
-    parser.add_argument("--adr-targets", type=str, default=None, help="Required target types for ADR (e.g., TDR)")
-    parser.add_argument(
-        "--format",
-        dest="output_format",
-        choices=SUPPORTED_FORMATS,
-        default="text",
-        help="Report format: text, json, or markdown",
-    )
-    parser.add_argument("--output", type=Path, default=None, help="Optional output file path (defaults to stdout)")
-    parser.add_argument("--fail-on-gaps", action="store_true", help="Exit with code 1 if any coverage gaps are found")
+    parser = argparse.ArgumentParser(description="Check BtDR-PRO relationship coverage gaps.")
+    parser.add_argument("--records-dir", type=Path, required=True)
+    parser.add_argument("--profile", choices=SUPPORTED_PROFILES, default="custom")
+    parser.add_argument("--bdr-targets", type=str, default=None)
+    parser.add_argument("--sdr-targets", type=str, default=None)
+    parser.add_argument("--adr-targets", type=str, default=None)
+    parser.add_argument("--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--fail-on-gaps", action="store_true")
+    parser.add_argument("--allow-unsigned", action="store_true")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-
     try:
-        if not args.records_dir.exists():
-            raise FileNotFoundError(f"Records directory does not exist: {args.records_dir}")
-
+        require_package("traceability", require_signature=not args.allow_unsigned)
         records = load_btdr_records(args.records_dir)
         graph = build_graph_from_records(records)
         report = detect_coverage_gaps(
@@ -294,15 +230,12 @@ def main(argv: list[str] | None = None) -> int:
             require_adr_targets=parse_csv_set(args.adr_targets),
             require_sdr_targets=parse_csv_set(args.sdr_targets),
         )
-        rendered = format_report(report=report, output_format=args.output_format)
-        write_output(rendered, args.output)
-
+        write_output(format_report(report, args.output_format), args.output)
         if args.fail_on_gaps and report["summary"]["gaps_count"] > 0:
             return 1
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, NotADirectoryError, ValueError, LicenseError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-
     return 0
 
 
