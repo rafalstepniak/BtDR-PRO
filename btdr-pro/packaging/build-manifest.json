@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "product": "BtDR-PRO",
+  "product": "btdr-pro",
   "version": "0.1.0-alpha",
   "license_model": "commercial",
   "license_file": "LICENSE.md",
@@ -8,22 +8,50 @@
     "core": "btdr.pro.core",
     "traceability": "btdr.pro.traceability"
   },
-  "include_paths": [
-    "README.md",
-    "LICENSE.md",
-    "src/btdr_pro/core",
-    "src/btdr_pro/traceability"
-  ],
+  "shared_core": {
+    "modules": [
+      "src/btdr_pro/core/loader.py",
+      "src/btdr_pro/core/graph.py",
+      "src/btdr_pro/core/licensing.py",
+      "src/btdr_pro/core/docs/README.md"
+    ]
+  },
+  "packages": {
+    "traceability": {
+      "modules": [
+        "src/btdr_pro/traceability/analyze_impact.py",
+        "src/btdr_pro/traceability/build_traceability_graph.py",
+        "src/btdr_pro/traceability/check_coverage_gaps.py",
+        "src/btdr_pro/traceability/trace_btdr_lineage.py",
+        "src/btdr_pro/traceability/docs/README.md"
+      ],
+      "test_suites": []
+    }
+  },
+  "bundles": {
+    "traceability-pro": {
+      "include_packages": ["traceability"],
+      "include_docs": ["README.md", "LICENSE.md"]
+    }
+  },
   "exclude_globs": [
     "**/__pycache__/**",
     "**/*.pyc",
     "**/.pytest_cache/**",
-    "**/*.egg-info/**"
+    "**/*.egg-info/**",
+    "**/*_pl.py",
+    "**/*_pl.md"
+  ],
+  "forbidden_prefixes": [
+    "spec/",
+    "templates/",
+    "examples/",
+    "scripts/",
+    "btdr-framework/"
   ],
   "external_open_artifacts_policy": {
     "mit_scripts_included": false,
     "cc_by_nd_4_0_derivatives_allowed": false,
     "note": "Open BtDR Framework specs, templates, examples (CC BY-ND 4.0) and MIT scripts stay outside commercial PRO bundles."
-  },
-  "artifacts": []
+  }
 }
