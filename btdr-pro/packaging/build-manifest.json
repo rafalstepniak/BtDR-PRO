@@ -1,144 +1,29 @@
 {
   "schema_version": "1.0",
-  "product": "btdr-pro",
-  "version": "1.0.0-pro",
-  "namespace_package": "btdr_pro",
-  "source_root": "src/btdr_pro",
-  "license_type": "proprietary-commercial",
-  "shared_core": {
-    "package_id": "core",
-    "required_for_all": true,
-    "modules": [
-      "src/btdr_pro/__init__.py",
-      "src/btdr_pro/core/__init__.py",
-      "src/btdr_pro/core/loader.py",
-      "src/btdr_pro/core/graph.py",
-      "src/btdr_pro/core/licensing.py"
-    ],
-    "dependencies": []
+  "product": "BtDR-PRO",
+  "version": "0.1.0-alpha",
+  "license_model": "commercial",
+  "license_file": "LICENSE.md",
+  "feature_map": {
+    "core": "btdr.pro.core",
+    "traceability": "btdr.pro.traceability"
   },
-  "packages": {
-    "traceability": {
-      "id": "traceability",
-      "name": "Traceability & Impact",
-      "license_feature": "btdr.pro.traceability",
-      "standalone": true,
-      "dependencies": ["core"],
-      "modules": [
-        "src/btdr_pro/traceability/__init__.py",
-        "src/btdr_pro/traceability/build_traceability_graph.py",
-        "src/btdr_pro/traceability/trace_btdr_lineage.py",
-        "src/btdr_pro/traceability/analyze_impact.py",
-        "src/btdr_pro/traceability/check_coverage_gaps.py"
-      ],
-      "cli_commands": [
-        "btdr-pro-graph",
-        "btdr-pro-lineage",
-        "btdr-pro-impact",
-        "btdr-pro-coverage-gaps"
-      ],
-      "test_suites": [
-        "tests/test_traceability.py",
-        "tests/fixtures/direct-profile",
-        "tests/fixtures/systems-profile",
-        "tests/fixtures/e2e-profile"
-      ]
-    },
-    "governance": {
-      "id": "governance",
-      "name": "Governance & Compliance",
-      "license_feature": "btdr.pro.governance",
-      "standalone": true,
-      "dependencies": ["core"],
-      "modules": [
-        "src/btdr_pro/governance/__init__.py",
-        "src/btdr_pro/governance/audit_governance.py",
-        "src/btdr_pro/governance/check_quality_gates.py",
-        "src/btdr_pro/governance/generate_compliance_pack.py"
-      ],
-      "cli_commands": [
-        "btdr-pro-audit-governance",
-        "btdr-pro-quality-gates",
-        "btdr-pro-compliance-pack"
-      ],
-      "test_suites": [
-        "tests/test_governance.py",
-        "tests/fixtures/direct-profile",
-        "tests/fixtures/systems-profile",
-        "tests/fixtures/e2e-profile"
-      ]
-    },
-    "lifecycle": {
-      "id": "lifecycle",
-      "name": "Lifecycle & Run & Evolution",
-      "license_feature": "btdr.pro.lifecycle",
-      "standalone": true,
-      "dependencies": ["core"],
-      "modules": [
-        "src/btdr_pro/lifecycle/__init__.py",
-        "src/btdr_pro/lifecycle/supersede_record.py",
-        "src/btdr_pro/lifecycle/sync_frontmatter.py",
-        "src/btdr_pro/lifecycle/detect_stale_decisions.py"
-      ],
-      "cli_commands": [
-        "btdr-pro-supersede",
-        "btdr-pro-sync-frontmatter",
-        "btdr-pro-detect-stale"
-      ],
-      "test_suites": [
-        "tests/test_lifecycle.py",
-        "tests/fixtures/direct-profile",
-        "tests/fixtures/systems-profile",
-        "tests/fixtures/e2e-profile"
-      ]
-    },
-    "reporting": {
-      "id": "reporting",
-      "name": "Reporting & Views",
-      "license_feature": "btdr.pro.reporting",
-      "standalone": true,
-      "dependencies": ["core"],
-      "modules": [
-        "src/btdr_pro/reporting/__init__.py",
-        "src/btdr_pro/reporting/generate_dashboards.py",
-        "src/btdr_pro/reporting/export_decisions.py"
-      ],
-      "cli_commands": [
-        "btdr-pro-dashboards",
-        "btdr-pro-export"
-      ],
-      "test_suites": [
-        "tests/test_reporting.py",
-        "tests/fixtures/direct-profile",
-        "tests/fixtures/systems-profile",
-        "tests/fixtures/e2e-profile"
-      ]
-    }
+  "include_paths": [
+    "README.md",
+    "LICENSE.md",
+    "src/btdr_pro/core",
+    "src/btdr_pro/traceability"
+  ],
+  "exclude_globs": [
+    "**/__pycache__/**",
+    "**/*.pyc",
+    "**/.pytest_cache/**",
+    "**/*.egg-info/**"
+  ],
+  "external_open_artifacts_policy": {
+    "mit_scripts_included": false,
+    "cc_by_nd_4_0_derivatives_allowed": false,
+    "note": "Open BtDR Framework specs, templates, examples (CC BY-ND 4.0) and MIT scripts stay outside commercial PRO bundles."
   },
-  "bundles": {
-    "traceability-only": {
-      "include_packages": ["traceability"],
-      "include_docs": ["docs/packages.md", "docs/licensing-model.md"]
-    },
-    "governance-only": {
-      "include_packages": ["governance"],
-      "include_docs": ["docs/packages.md", "docs/licensing-model.md", "docs/ci-cd-examples.md"]
-    },
-    "lifecycle-only": {
-      "include_packages": ["lifecycle"],
-      "include_docs": ["docs/packages.md", "docs/licensing-model.md"]
-    },
-    "reporting-only": {
-      "include_packages": ["reporting"],
-      "include_docs": ["docs/packages.md", "docs/licensing-model.md"]
-    },
-    "full-pro": {
-      "include_packages": ["traceability", "governance", "lifecycle", "reporting"],
-      "include_docs": [
-        "docs/packages.md",
-        "docs/licensing-model.md",
-        "docs/ci-cd-examples.md"
-      ]
-    }
-  }
+  "artifacts": []
 }
