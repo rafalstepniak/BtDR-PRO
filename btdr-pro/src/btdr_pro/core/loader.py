@@ -53,6 +53,7 @@ class BtdrRecord:
     source_path: str | None = None
     body: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,13 +68,12 @@ class BtdrRecord:
             "scope": self.scope,
             "layer": self.layer,
             "source_path": self.source_path,
+            "warnings": list(self.warnings),
             "metadata": dict(self.metadata),
         }
 
 
 def _parse_simple_yaml_block(block: str) -> dict[str, Any]:
-    # Lightweight frontmatter parser supporting scalars, block lists ('- item'),
-    # and inline lists ('[a, b]') without external runtime dependencies.
     data: dict[str, Any] = {}
     current_list_key: str | None = None
 
@@ -158,7 +158,6 @@ def _normalize_scalar_id(value: Any) -> str | None:
 
 
 def _infer_record_type(raw_type: Any, record_id: str, file_path: Path) -> str:
-    # Normalize explicit 'type' values or fall back to ID/filename prefixes.
     if isinstance(raw_type, str) and raw_type.strip():
         candidate = raw_type.strip().upper()
         if candidate in VALID_RECORD_TYPES:
@@ -167,7 +166,7 @@ def _infer_record_type(raw_type: Any, record_id: str, file_path: Path) -> str:
     for rtype in VALID_RECORD_TYPES:
         if prefix_source.startswith(f"{rtype}-") or prefix_source.startswith(rtype):
             return rtype
-    return candidate if isinstance(raw_type, str) and raw_type.strip() else "UNKNOWN"
+    return raw_type.strip().upper() if isinstance(raw_type, str) and raw_type.strip() else "UNKNOWN"
 
 
 def _normalize_status(raw_status: Any) -> str:
@@ -180,15 +179,36 @@ def _normalize_status(raw_status: Any) -> str:
     return clean
 
 
+def _collect_non_blocking_warnings(
+    record_id: str,
+    status: str,
+    date_val: str,
+    owners: list[str],
+    supersedes: str | None,
+    superseded_by: str | None,
+) -> list[str]:
+    warnings: list[str] = []
+    if not owners:
+        warnings.append(f"{record_id}: missing 'owners'")
+    if not date_val:
+        warnings.append(f"{record_id}: missing 'date'")
+    if status == "Superseded" and not superseded_by:
+        # Advisory only: successor records usually declare 'supersedes' asynchronously.
+        hint = f" (successor declares supersedes={supersedes})" if supersedes else ""
+        warnings.append(f"{record_id}: status is Superseded without 'superseded_by'{hint}")
+    return warnings
+
+
 def parse_record_file(file_path: Path) -> BtdrRecord | None:
     """Parses a single record file (.md, .markdown, .yaml, .yml, .json)."""
-    suffix = file_path.suffix.lower()
-    content = file_path.read_text(encoding="utf-8")
+    resolved_path = file_path.resolve()
+    suffix = resolved_path.suffix.lower()
+    content = resolved_path.read_text(encoding="utf-8")
 
     meta: dict[str, Any] = {}
     body: str = content
 
-    if suffix in (".json",):
+    if suffix == ".json":
         loaded = json.loads(content)
         if not isinstance(loaded, dict):
             return None
@@ -206,11 +226,13 @@ def parse_record_file(file_path: Path) -> BtdrRecord | None:
     else:
         return None
 
-    record_id = str(meta.get("id") or file_path.stem).strip()
+    record_id = str(meta.get("id") or resolved_path.stem).strip()
     if not record_id:
         return None
 
-    record_type = _infer_record_type(meta.get("type") or meta.get("record_type"), record_id, file_path)
+    record_type = _infer_record_type(
+        meta.get("type") or meta.get("record_type"), record_id, resolved_path
+    )
     status = _normalize_status(meta.get("status"))
     title = str(meta.get("title") or record_id).strip()
     date_val = str(meta.get("date") or "").strip()
@@ -233,6 +255,9 @@ def parse_record_file(file_path: Path) -> BtdrRecord | None:
         if evol_key in meta:
             normalized_meta[evol_key] = _normalize_scalar_id(meta.get(evol_key))
 
+    supersedes_val = _normalize_scalar_id(normalized_meta.get("supersedes"))
+    superseded_by_val = _normalize_scalar_id(normalized_meta.get("superseded_by"))
+
     scope_val: str | None = None
     for scope_candidate in ("scope", "domain", "system"):
         raw_s = normalized_meta.get(scope_candidate)
@@ -242,16 +267,30 @@ def parse_record_file(file_path: Path) -> BtdrRecord | None:
     if scope_val is None and normalized_meta.get("business_initiatives"):
         scope_val = str(normalized_meta["business_initiatives"][0])
 
-    layer_val: str | None = None
+    default_layers = {
+        "BDR": "business",
+        "SDR": "system",
+        "ADR": "architecture",
+        "TDR": "verification",
+    }
     raw_layer = normalized_meta.get("layer")
-    if isinstance(raw_layer, str) and raw_layer.strip():
-        layer_val = raw_layer.strip().lower()
-    else:
-        default_layers = {"BDR": "business", "SDR": "system", "ADR": "architecture", "TDR": "verification"}
-        layer_val = default_layers.get(record_type)
+    layer_val = (
+        raw_layer.strip().lower()
+        if isinstance(raw_layer, str) and raw_layer.strip()
+        else default_layers.get(record_type)
+    )
 
     normalized_meta.setdefault("scope", scope_val)
     normalized_meta.setdefault("layer", layer_val)
+
+    warnings = _collect_non_blocking_warnings(
+        record_id=record_id,
+        status=status,
+        date_val=date_val,
+        owners=owners,
+        supersedes=supersedes_val,
+        superseded_by=superseded_by_val,
+    )
 
     return BtdrRecord(
         id=record_id,
@@ -263,10 +302,64 @@ def parse_record_file(file_path: Path) -> BtdrRecord | None:
         owners=owners,
         scope=scope_val,
         layer=layer_val,
-        source_path=str(file_path),
+        source_path=str(resolved_path),
         body=body,
         metadata=normalized_meta,
+        warnings=warnings,
     )
+
+
+def audit_supersession_consistency(records: list[BtdrRecord]) -> list[dict[str, str]]:
+    """On-demand backwards-consistency check for supersedes / superseded_by links."""
+    by_id = {rec.id: rec for rec in records}
+    findings: list[dict[str, str]] = []
+
+    for rec in records:
+        supersedes_id = _normalize_scalar_id(rec.metadata.get("supersedes"))
+        superseded_by_id = _normalize_scalar_id(rec.metadata.get("superseded_by"))
+
+        if supersedes_id:
+            target = by_id.get(supersedes_id)
+            if target is None:
+                findings.append(
+                    {
+                        "record_id": rec.id,
+                        "kind": "dangling_supersedes",
+                        "detail": f"supersedes points to missing record '{supersedes_id}'",
+                    }
+                )
+            else:
+                target_by = _normalize_scalar_id(target.metadata.get("superseded_by"))
+                if target_by != rec.id:
+                    findings.append(
+                        {
+                            "record_id": target.id,
+                            "kind": "missing_backlink_superseded_by",
+                            "detail": (
+                                f"expected superseded_by='{rec.id}' from successor '{rec.id}' "
+                                f"(found '{target_by}')"
+                            ),
+                        }
+                    )
+
+        if rec.status == "Superseded" and not superseded_by_id:
+            findings.append(
+                {
+                    "record_id": rec.id,
+                    "kind": "superseded_without_successor_ref",
+                    "detail": "status is Superseded without superseded_by",
+                }
+            )
+        elif superseded_by_id and superseded_by_id not in by_id:
+            findings.append(
+                {
+                    "record_id": rec.id,
+                    "kind": "dangling_superseded_by",
+                    "detail": f"superseded_by points to missing record '{superseded_by_id}'",
+                }
+            )
+
+    return findings
 
 
 def load_btdr_records(records_dir: Path | str, recursive: bool = True) -> list[BtdrRecord]:
