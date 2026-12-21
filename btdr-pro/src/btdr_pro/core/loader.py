@@ -136,13 +136,13 @@ def _normalize_id_list(value: Any) -> list[str]:
         return []
     if isinstance(value, str):
         parts = [p.strip() for p in value.split(",")]
-        return [p for p in parts if p and p.lower() != "null"]
+        return [p for p in parts if p and p.lower() not in ("null", "none")]
     if isinstance(value, (list, tuple, set)):
         out: list[str] = []
         for item in value:
             if item is not None:
                 text = str(item).strip()
-                if text and text.lower() != "null":
+                if text and text.lower() not in ("null", "none"):
                     out.append(text)
         return out
     return []
@@ -151,10 +151,24 @@ def _normalize_id_list(value: Any) -> list[str]:
 def _normalize_scalar_id(value: Any) -> str | None:
     if value is None:
         return None
+    if isinstance(value, (list, tuple, set)):
+        items = _normalize_id_list(value)
+        return items[0] if items else None
     text = str(value).strip()
     if not text or text.lower() in ("null", "none", ""):
         return None
     return text
+
+
+def _normalize_evolution_value(value: Any) -> str | list[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple, set)):
+        items = _normalize_id_list(value)
+        if not items:
+            return None
+        return items[0] if len(items) == 1 else items
+    return _normalize_scalar_id(value)
 
 
 def _infer_record_type(raw_type: Any, record_id: str, file_path: Path) -> str:
@@ -184,8 +198,8 @@ def _collect_non_blocking_warnings(
     status: str,
     date_val: str,
     owners: list[str],
-    supersedes: str | None,
-    superseded_by: str | None,
+    supersedes: str | list[str] | None,
+    superseded_by: str | list[str] | None,
 ) -> list[str]:
     warnings: list[str] = []
     if not owners:
@@ -193,7 +207,6 @@ def _collect_non_blocking_warnings(
     if not date_val:
         warnings.append(f"{record_id}: missing 'date'")
     if status == "Superseded" and not superseded_by:
-        # Advisory only: successor records usually declare 'supersedes' asynchronously.
         hint = f" (successor declares supersedes={supersedes})" if supersedes else ""
         warnings.append(f"{record_id}: status is Superseded without 'superseded_by'{hint}")
     return warnings
@@ -253,10 +266,10 @@ def parse_record_file(file_path: Path) -> BtdrRecord | None:
 
     for evol_key in LINKAGE_SCALAR_OR_LIST_KEYS:
         if evol_key in meta:
-            normalized_meta[evol_key] = _normalize_scalar_id(meta.get(evol_key))
+            normalized_meta[evol_key] = _normalize_evolution_value(meta.get(evol_key))
 
-    supersedes_val = _normalize_scalar_id(normalized_meta.get("supersedes"))
-    superseded_by_val = _normalize_scalar_id(normalized_meta.get("superseded_by"))
+    supersedes_val = _normalize_evolution_value(normalized_meta.get("supersedes"))
+    superseded_by_val = _normalize_evolution_value(normalized_meta.get("superseded_by"))
 
     scope_val: str | None = None
     for scope_candidate in ("scope", "domain", "system"):
@@ -315,34 +328,34 @@ def audit_supersession_consistency(records: list[BtdrRecord]) -> list[dict[str, 
     findings: list[dict[str, str]] = []
 
     for rec in records:
-        supersedes_id = _normalize_scalar_id(rec.metadata.get("supersedes"))
-        superseded_by_id = _normalize_scalar_id(rec.metadata.get("superseded_by"))
+        supersedes_ids = _normalize_id_list(rec.metadata.get("supersedes"))
+        superseded_by_ids = _normalize_id_list(rec.metadata.get("superseded_by"))
 
-        if supersedes_id:
-            target = by_id.get(supersedes_id)
+        for old_id in supersedes_ids:
+            target = by_id.get(old_id)
             if target is None:
                 findings.append(
                     {
                         "record_id": rec.id,
                         "kind": "dangling_supersedes",
-                        "detail": f"supersedes points to missing record '{supersedes_id}'",
+                        "detail": f"supersedes points to missing record '{old_id}'",
                     }
                 )
             else:
-                target_by = _normalize_scalar_id(target.metadata.get("superseded_by"))
-                if target_by != rec.id:
+                target_by = _normalize_id_list(target.metadata.get("superseded_by"))
+                if rec.id not in target_by:
                     findings.append(
                         {
                             "record_id": target.id,
                             "kind": "missing_backlink_superseded_by",
                             "detail": (
-                                f"expected superseded_by='{rec.id}' from successor '{rec.id}' "
-                                f"(found '{target_by}')"
+                                f"expected superseded_by to include '{rec.id}' from successor '{rec.id}' "
+                                f"(found {target_by})"
                             ),
                         }
                     )
 
-        if rec.status == "Superseded" and not superseded_by_id:
+        if rec.status == "Superseded" and not superseded_by_ids:
             findings.append(
                 {
                     "record_id": rec.id,
@@ -350,14 +363,15 @@ def audit_supersession_consistency(records: list[BtdrRecord]) -> list[dict[str, 
                     "detail": "status is Superseded without superseded_by",
                 }
             )
-        elif superseded_by_id and superseded_by_id not in by_id:
-            findings.append(
-                {
-                    "record_id": rec.id,
-                    "kind": "dangling_superseded_by",
-                    "detail": f"superseded_by points to missing record '{superseded_by_id}'",
-                }
-            )
+        for next_id in superseded_by_ids:
+            if next_id not in by_id:
+                findings.append(
+                    {
+                        "record_id": rec.id,
+                        "kind": "dangling_superseded_by",
+                        "detail": f"superseded_by points to missing record '{next_id}'",
+                    }
+                )
 
     return findings
 
