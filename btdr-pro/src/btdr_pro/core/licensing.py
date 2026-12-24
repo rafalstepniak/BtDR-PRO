@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validates BtDR-PRO licenses and enforces package-level feature entitlements."""
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +39,10 @@ class LicenseInfo:
     def is_expired(self, now: datetime | None = None) -> bool:
         if self.expires_at_utc is None:
             return False
-        current = now or datetime.now(timezone.utc)
+        current = now or datetime.now(UTC)
         if current.tzinfo is None:
-            current = current.replace(tzinfo=timezone.utc)
-        return current.astimezone(timezone.utc) >= self.expires_at_utc
+            current = current.replace(tzinfo=UTC)
+        return current.astimezone(UTC) >= self.expires_at_utc
 
 
 def _allow_unsigned_dev_mode() -> bool:
@@ -135,8 +134,8 @@ def _parse_expiration(raw_exp: Any) -> datetime | None:
     except ValueError as exc:
         raise LicenseError(f"Unable to parse expiration timestamp: {raw_exp}") from exc
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def load_license(
