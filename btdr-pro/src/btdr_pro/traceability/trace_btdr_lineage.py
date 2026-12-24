@@ -57,23 +57,23 @@ def _build_effective_edges(
     for edge in graph.edges:
         if not include_evolution and edge.relation_type in EVOLUTION_KEYS:
             continue
-        key = (edge.source, edge.target, edge.relation_type)
-        if key not in seen:
-            seen.add(key)
+        edge_key = (edge.source, edge.target, edge.relation_type)
+        if edge_key not in seen:
+            seen.add(edge_key)
             edges.append(edge)
 
     for node in graph.nodes:
         meta = node.metadata if isinstance(node.metadata, dict) else {}
-        for key in LINKAGE_METADATA_KEYS:
-            raw_targets = meta.get(key)
+        for linkage_key in LINKAGE_METADATA_KEYS:
+            raw_targets = meta.get(linkage_key)
             targets = [raw_targets] if isinstance(raw_targets, str) else list(raw_targets or [])
             for target_id in targets:
                 if isinstance(target_id, str) and target_id.strip() and target_id in node_map:
                     dst = target_id.strip()
-                    key_tuple = (node.id, dst, key)
+                    key_tuple = (node.id, dst, linkage_key)
                     if key_tuple not in seen:
                         seen.add(key_tuple)
-                        edges.append(GraphEdge(source=node.id, target=dst, relation_type=key))
+                        edges.append(GraphEdge(source=node.id, target=dst, relation_type=linkage_key))
     return edges
 
 
