@@ -15,10 +15,20 @@ from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_FORMATS = ("text", "json", "markdown")
 SUPPORTED_PROFILES = ("autonomous", "direct", "systems", "end-to-end", "custom")
-LINKAGE_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
+LINKAGE_KEYS = (
+    "implements_bdr",
+    "implements_sdr",
+    "validates_bdr",
+    "validates_sdr",
+    "validates_adr",
+)
 
 
-def _related_record_types(node: GraphNode, graph: TraceabilityGraph, node_map: dict[str, GraphNode]) -> set[str]:
+def _related_record_types(
+    node: GraphNode,
+    graph: TraceabilityGraph,
+    node_map: dict[str, GraphNode],
+) -> set[str]:
     related: set[str] = set()
     for edge in graph.outgoing_edges(node.id):
         target = node_map.get(edge.target)
@@ -40,7 +50,11 @@ def _related_record_types(node: GraphNode, graph: TraceabilityGraph, node_map: d
 def _has_successor_link(node: GraphNode, graph: TraceabilityGraph) -> bool:
     for edge in graph.outgoing_edges(node.id):
         rel = (edge.relation_type or "").lower()
-        if rel in {"superseded_by", "replaced_by", "supersedes"} or "supersed" in rel or "replac" in rel:
+        if (
+            rel in {"superseded_by", "replaced_by", "supersedes"}
+            or "supersed" in rel
+            or "replac" in rel
+        ):
             return True
     for edge in graph.incoming_edges(node.id):
         if (edge.relation_type or "").lower() == "supersedes":
@@ -117,7 +131,10 @@ def detect_coverage_gaps(
                                 "rule": rule,
                                 "severity": sev,
                                 "missing_target_types": missing,
-                                "message": f"{rtype} {node.id} is missing links to required types: {', '.join(missing)}",
+                                "message": (
+                                    f"{rtype} {node.id} is missing links to required types: "
+                                    f"{', '.join(missing)}"
+                                ),
                             }
                         )
 
@@ -131,11 +148,15 @@ def detect_coverage_gaps(
                     "rule": "retired_record_missing_successor",
                     "severity": "warning",
                     "missing_target_types": [],
-                    "message": f"Record {node.id} has status '{node.status}' without a successor link.",
+                    "message": (
+                        f"Record {node.id} has status '{node.status}' without a successor link."
+                    ),
                 }
             )
 
-    gaps.sort(key=lambda item: (0 if item["severity"] == "error" else 1, item["record_id"], item["rule"]))
+    gaps.sort(
+        key=lambda item: (0 if item["severity"] == "error" else 1, item["record_id"], item["rule"])
+    )
     errors_count = sum(1 for g in gaps if g["severity"] == "error")
     warnings_count = sum(1 for g in gaps if g["severity"] == "warning")
 
@@ -178,12 +199,16 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
                 )
         return "\n".join(lines) + "\n"
     if output_format == "text":
-        lines = [
+        header = (
             f"Profile: {report['profile']} | Records: {summary['total_records']} | "
-            f"Gaps: {summary['gaps_count']} (errors: {summary['errors_count']}, warnings: {summary['warnings_count']})"
-        ]
+            f"Gaps: {summary['gaps_count']} (errors: {summary['errors_count']}, "
+            f"warnings: {summary['warnings_count']})"
+        )
+        lines = [header]
         for gap in report["gaps"]:
-            lines.append(f"  - [{gap['severity'].upper()}] {gap['record_id']} ({gap['rule']}): {gap['message']}")
+            lines.append(
+                f"  - [{gap['severity'].upper()}] {gap['record_id']} ({gap['rule']}): {gap['message']}"
+            )
         return "\n".join(lines) + "\n"
     raise ValueError(f"Unsupported report format: {output_format}")
 
