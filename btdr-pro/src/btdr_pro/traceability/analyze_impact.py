@@ -17,7 +17,6 @@ from btdr_pro.core.graph import (
     TraceabilityGraph,
     build_graph_from_records,
 )
-
 from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
 
@@ -26,7 +25,13 @@ SUPPORTED_FORMATS = ("text", "json", "markdown")
 
 RETIRED_STATUSES = {"superseded", "deprecated", "retired"}
 INACTIVE_STATUSES = {"rejected"}
-LINKAGE_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
+LINKAGE_KEYS = (
+    "implements_bdr",
+    "implements_sdr",
+    "validates_bdr",
+    "validates_sdr",
+    "validates_adr",
+)
 
 
 def _collect_downstream_edges(
@@ -101,7 +106,13 @@ def analyze_impact(
 
             if next_id not in node_map:
                 broken_chains.append(
-                    {"from": current_id, "to": next_id, "relation": relation, "depth": depth + 1, "reason": "target_missing_in_graph"}
+                    {
+                        "from": current_id,
+                        "to": next_id,
+                        "relation": relation,
+                        "depth": depth + 1,
+                        "reason": "target_missing_in_graph",
+                    }
                 )
                 continue
 
@@ -176,12 +187,17 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
         if report["broken_chains"]:
             lines.extend(["", "## Broken Relationship Chains"])
             for chain in report["broken_chains"]:
-                lines.append(f"- `{chain['from']}` --({chain['relation']})--> `{chain['to']}` (depth {chain['depth']})")
+                lines.append(
+                    f"- `{chain['from']}` --({chain['relation']})--> `{chain['to']}` (depth {chain['depth']})"
+                )
         return "\n".join(lines) + "\n"
     if output_format == "text":
         lines = [
             f"Target records: {targets_str} (mode: {report['change_mode']})",
-            f"Impacted: {summary['impacted_count']} | High risk: {summary['high_risk_count']} | Broken chains: {summary['broken_chains_count']}",
+            (
+                f"Impacted: {summary['impacted_count']} | High risk: {summary['high_risk_count']} | "
+                f"Broken chains: {summary['broken_chains_count']}"
+            ),
             "",
             "Items to review:",
         ]
@@ -191,9 +207,11 @@ def format_report(report: dict[str, Any], output_format: str) -> str:
                 f"depth={item['depth']}, via={item['caused_by']} [{item['relation']}])"
             )
         if report["broken_chains"]:
-            lines.append("", "Broken chains:")
+            lines.extend(["", "Broken chains:"])
             for chain in report["broken_chains"]:
-                lines.append(f"  - {chain['from']} --({chain['relation']})--> {chain['to']} (missing target node)")
+                lines.append(
+                    f"  - {chain['from']} --({chain['relation']})--> {chain['to']} (missing target node)"
+                )
         return "\n".join(lines) + "\n"
     raise ValueError(f"Unsupported report format: {output_format}")
 
@@ -219,11 +237,19 @@ def parse_target_ids(raw_values: list[str]) -> list[str]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyze downstream impact for BtDR-PRO records.")
     parser.add_argument("--records-dir", type=Path, required=True)
-    parser.add_argument("--record-id", dest="record_ids", type=str, action="append", required=True)
-    parser.add_argument("--mode", dest="change_mode", choices=SUPPORTED_CHANGE_MODES, default="modify")
+    parser.add_argument(
+        "--record-id", dest="record_ids", type=str, action="append", required=True
+    )
+    parser.add_argument(
+        "--mode", dest="change_mode", choices=SUPPORTED_CHANGE_MODES, default="modify"
+    )
     parser.add_argument("--max-depth", type=int, default=None)
-    parser.add_argument("--include-evolution", action="store_true", help="Include supersedes/superseded_by edges")
-    parser.add_argument("--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text")
+    parser.add_argument(
+        "--include-evolution", action="store_true", help="Include supersedes/superseded_by edges"
+    )
+    parser.add_argument(
+        "--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text"
+    )
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--allow-unsigned", action="store_true")
     return parser.parse_args(argv)
