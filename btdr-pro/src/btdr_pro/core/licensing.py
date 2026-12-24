@@ -166,7 +166,9 @@ def load_license(
         )
 
     payload, signature_hex = _decode_raw_license(raw_source)
-    secret = signing_secret if signing_secret is not None else os.environ.get("BTDR_PRO_LICENSE_SECRET")
+    secret = (
+        signing_secret if signing_secret is not None else os.environ.get("BTDR_PRO_LICENSE_SECRET")
+    )
     verified = _verify_signature(
         payload=payload,
         signature_hex=signature_hex,
@@ -185,9 +187,8 @@ def load_license(
     )
 
     if info.is_expired(now=now):
-        raise LicenseError(
-            f"License '{info.license_id}' expired on {info.expires_at_utc.isoformat()}."
-        )
+        expired_str = info.expires_at_utc.isoformat() if info.expires_at_utc else "unknown"
+        raise LicenseError(f"License '{info.license_id}' expired on {expired_str}.")
 
     return info
 
@@ -279,7 +280,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Package access '{pkg}': OK")
     except LicenseError as exc:
         if args.json:
-            sys.stdout.write(json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False) + "\n")
+            sys.stdout.write(
+                json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False) + "\n"
+            )
         else:
             print(f"License error: {exc}", file=sys.stderr)
         return 1
