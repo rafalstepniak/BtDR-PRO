@@ -11,13 +11,25 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from btdr_pro.core.graph import EVOLUTION_KEYS, GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.graph import (
+    EVOLUTION_KEYS,
+    GraphEdge,
+    GraphNode,
+    TraceabilityGraph,
+    build_graph_from_records,
+)
 from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
 
 SUPPORTED_DIRECTIONS = ("upstream", "downstream", "both")
 SUPPORTED_FORMATS = ("text", "json", "mermaid")
-LINKAGE_METADATA_KEYS = ("implements_bdr", "implements_sdr", "validates_bdr", "validates_sdr", "validates_adr")
+LINKAGE_METADATA_KEYS = (
+    "implements_bdr",
+    "implements_sdr",
+    "validates_bdr",
+    "validates_sdr",
+    "validates_adr",
+)
 
 
 def _mermaid_node_id(record_id: str, used_ids: dict[str, str]) -> str:
@@ -133,7 +145,11 @@ def collect_lineage(
         "max_depth": max_depth,
         "include_evolution": include_evolution,
         "nodes": [
-            {**node_map[nid].to_dict(), "depth": hop_distances.get(nid, 0), "is_root": nid == record_id}
+            {
+                **node_map[nid].to_dict(),
+                "depth": hop_distances.get(nid, 0),
+                "is_root": nid == record_id,
+            }
             for nid in ordered_nodes
         ],
         "edges": collected_edges,
@@ -156,8 +172,12 @@ def format_lineage(lineage: dict[str, Any], output_format: str) -> str:
             if nid == root_id:
                 lines.append(f"  style {mid} stroke-width:3px")
         for edge in lineage["edges"]:
-            src_id = node_to_mermaid.get(edge["source"]) or _mermaid_node_id(edge["source"], used_ids)
-            dst_id = node_to_mermaid.get(edge["target"]) or _mermaid_node_id(edge["target"], used_ids)
+            src_id = node_to_mermaid.get(edge["source"]) or _mermaid_node_id(
+                edge["source"], used_ids
+            )
+            dst_id = node_to_mermaid.get(edge["target"]) or _mermaid_node_id(
+                edge["target"], used_ids
+            )
             lines.append(f"  {src_id} -->|{edge['relation']}| {dst_id}")
         return "\n".join(lines) + "\n"
     if output_format == "text":
@@ -169,10 +189,14 @@ def format_lineage(lineage: dict[str, Any], output_format: str) -> str:
         ]
         for node in lineage["nodes"]:
             marker = " [ROOT]" if node.get("is_root") else ""
-            lines.append(f"  - {node['id']} ({node.get('record_type', '?')}, depth={node.get('depth', 0)}){marker}")
-        lines.append("", "Relationships:")
+            lines.append(
+                f"  - {node['id']} ({node.get('record_type', '?')}, depth={node.get('depth', 0)}){marker}"
+            )
+        lines.extend(["", "Relationships:"])
         for edge in lineage["edges"]:
-            lines.append(f"  - [{edge['direction']}] {edge['source']} --({edge['relation']})--> {edge['target']}")
+            lines.append(
+                f"  - [{edge['direction']}] {edge['source']} --({edge['relation']})--> {edge['target']}"
+            )
         return "\n".join(lines) + "\n"
     raise ValueError(f"Unsupported output format: {output_format}")
 
@@ -186,13 +210,19 @@ def write_output(content: str, output_path: Path | None) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Trace upstream/downstream lineage for a BtDR-PRO record.")
+    parser = argparse.ArgumentParser(
+        description="Trace upstream/downstream lineage for a BtDR-PRO record."
+    )
     parser.add_argument("--records-dir", type=Path, required=True)
     parser.add_argument("--record-id", type=str, required=True)
     parser.add_argument("--direction", choices=SUPPORTED_DIRECTIONS, default="both")
     parser.add_argument("--max-depth", type=int, default=None)
-    parser.add_argument("--exclude-evolution", action="store_true", help="Exclude supersedes/superseded_by edges")
-    parser.add_argument("--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text")
+    parser.add_argument(
+        "--exclude-evolution", action="store_true", help="Exclude supersedes/superseded_by edges"
+    )
+    parser.add_argument(
+        "--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text"
+    )
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--allow-unsigned", action="store_true")
     return parser.parse_args(argv)
