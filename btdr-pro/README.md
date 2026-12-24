@@ -1,3 +1,55 @@
+# BtDR-PRO
+
+Commercial governance, lifecycle auditing, and decision traceability toolkit built on the **BtDR Framework** (*Business-to-Delivery Record*).
+
+## Overview
+
+`btdr-pro` provides licensing enforcement, Markdown/YAML frontmatter loading, lineage graph construction, supersession auditing, impact analysis, and coverage-gap detection across the BtDR decision registries:
+
+* **BDR** (*Business Decision Record*)
+* **SDR** (*System Decision Record*)
+* **ADR** (*Architectural Decision Record*)
+* **TDR** (*Test Decision Record*)
+
+Records may operate as **autonomous** decisions or participate in **direct**, **systems**, and **end-to-end** traceability profiles across *Delivery* and *Run & Evolution* lifecycles.
+
+## Repository Layout & CI Context
+
+The package lives under `btdr-pro/`. GitHub Actions CI runs checks with `working-directory: btdr-pro` and caches dependencies against `btdr-pro/pyproject.toml`.
+
+## Installation
+
+From `btdr-pro/` (Python 3.11+):
+
+```bash
+python -m pip install -e ".[dev]"
+```
+
+## CLI Entry Points
+
+* `btdr-license` — validate license tokens/files and verify package entitlements
+* `btdr-graph` — build a traceability graph from BtDR Markdown records
+* `btdr-lineage` — trace upstream/downstream lineage (`text`, `json`, `mermaid`)
+* `btdr-impact` — analyze downstream impact for `modify`, `supersede`, or `deprecate`
+* `btdr-gaps` — detect coverage gaps across `autonomous`, `direct`, `systems`, `end-to-end`, and `custom` profiles
+
+## Quality & CI Checks
+
+```bash
+ruff check .
+mypy src tests
+coverage run -m pytest
+coverage report
+```
+
+## Licensing & Specification Terms
+
+* **Package license:** Commercial proprietary software; see [LICENSE.md](LICENSE.md) for full terms, permitted use, and restrictions. Unsigned or expired licenses are rejected by default outside explicitly configured local development/test flags.
+* **Specification note:** Underlying BtDR Framework specification documents (if distributed alongside this repository) carry their own publication terms independently of the commercial package license.
+
+
+## Structure
+
 btdr-pro/
 ├── README.md
 ├── LICENSE.md
