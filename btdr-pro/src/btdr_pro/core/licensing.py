@@ -130,7 +130,7 @@ def _parse_expiration(raw_exp: Any) -> datetime | None:
     if not isinstance(raw_exp, str) or not raw_exp.strip():
         raise LicenseError("Invalid 'expires_at' timestamp format.")
     try:
-        dt = datetime.fromisoformat(raw_exp.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(raw_exp)
     except ValueError as exc:
         raise LicenseError(f"Unable to parse expiration timestamp: {raw_exp}") from exc
     if dt.tzinfo is None:
