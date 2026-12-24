@@ -83,8 +83,14 @@ def detect_coverage_gaps(
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Unsupported audit profile: {profile}")
 
+    bdr_expected: set[str]
+    adr_expected: set[str]
+    sdr_expected: set[str]
+
     if profile == "autonomous":
-        bdr_expected = adr_expected = sdr_expected = set()
+        bdr_expected = set()
+        adr_expected = set()
+        sdr_expected = set()
     elif profile == "direct":
         bdr_expected = {t.upper() for t in (require_bdr_targets or {"ADR"})}
         adr_expected = {t.upper() for t in (require_adr_targets or set())}
