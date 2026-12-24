@@ -8,7 +8,12 @@ from pathlib import Path
 
 from .graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
 from .licensing import LicenseError, LicenseInfo, has_package, load_license, require_package
-from .loader import BtdrRecord, audit_supersession_consistency, load_btdr_records, parse_record_file
+from .loader import (
+    BtdrRecord,
+    audit_supersession_consistency,
+    load_btdr_records,
+    parse_record_file,
+)
 
 
 @dataclass(frozen=True)
@@ -30,7 +35,7 @@ def open_session(
     now: datetime | None = None,
 ) -> BtdrSession:
     info = require_package(package, require_signature=require_signature, now=now)
-    records = load_btdr_records(records_dir, recursive=recursive)
+    records = load_btdr_records(Path(records_dir), recursive=recursive)
     graph = build_graph_from_records(records)
     return BtdrSession(license_info=info, records=records, graph=graph)
 
