@@ -10,7 +10,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from btdr_pro.core.graph import EVOLUTION_KEYS, GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.graph import (
+    EVOLUTION_KEYS,
+    GraphEdge,
+    GraphNode,
+    TraceabilityGraph,
+    build_graph_from_records,
+)
+
 from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
 
