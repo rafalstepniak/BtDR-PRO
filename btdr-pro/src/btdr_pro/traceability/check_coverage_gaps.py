@@ -22,6 +22,18 @@ LINKAGE_KEYS = (
     "validates_sdr",
     "validates_adr",
 )
+RETIRED_STATUSES = {"superseded", "deprecated", "retired"}
+INACTIVE_STATUSES = {"rejected"}
+
+
+def _is_autonomous_record(node: GraphNode) -> bool:
+    meta = node.metadata if isinstance(node.metadata, dict) else {}
+    raw = meta.get("autonomous")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"true", "1", "yes"}
+    return False
 
 
 def _related_record_types(
@@ -73,56 +85,74 @@ def _has_successor_link(node: GraphNode, graph: TraceabilityGraph) -> bool:
     return False
 
 
+def _resolve_profile_expectations(
+    profile: str,
+    require_bdr_targets: set[str] | None,
+    require_adr_targets: set[str] | None,
+    require_sdr_targets: set[str] | None,
+) -> tuple[set[str], set[str], set[str]]:
+    if profile == "autonomous":
+        return set(), set(), set()
+    if profile == "direct":
+        return (
+            {t.upper() for t in (require_bdr_targets or {"ADR"})},
+            {t.upper() for t in (require_adr_targets or set())},
+            set(),
+        )
+    if profile == "systems":
+        return (
+            {t.upper() for t in (require_bdr_targets or {"SDR", "ADR"})},
+            set(),
+            {t.upper() for t in (require_sdr_targets or {"ADR"})},
+        )
+    if profile == "end-to-end":
+        return (
+            {t.upper() for t in (require_bdr_targets or {"SDR"})},
+            {t.upper() for t in (require_adr_targets or {"TDR"})},
+            {t.upper() for t in (require_sdr_targets or {"ADR"})},
+        )
+    return (
+        {t.upper() for t in (require_bdr_targets or {"SDR", "ADR"})},
+        {t.upper() for t in (require_adr_targets or {"TDR"})},
+        {t.upper() for t in (require_sdr_targets or set())},
+    )
+
+
 def detect_coverage_gaps(
     graph: TraceabilityGraph,
     profile: str = "custom",
     require_bdr_targets: set[str] | None = None,
     require_adr_targets: set[str] | None = None,
     require_sdr_targets: set[str] | None = None,
+    strict_errors: bool = False,
 ) -> dict[str, Any]:
     if profile not in SUPPORTED_PROFILES:
         raise ValueError(f"Unsupported audit profile: {profile}")
 
-    bdr_expected: set[str]
-    adr_expected: set[str]
-    sdr_expected: set[str]
-
-    if profile == "autonomous":
-        bdr_expected = set()
-        adr_expected = set()
-        sdr_expected = set()
-    elif profile == "direct":
-        bdr_expected = {t.upper() for t in (require_bdr_targets or {"ADR"})}
-        adr_expected = {t.upper() for t in (require_adr_targets or set())}
-        sdr_expected = set()
-    elif profile == "systems":
-        bdr_expected = {t.upper() for t in (require_bdr_targets or {"SDR", "ADR"})}
-        adr_expected = set()
-        sdr_expected = {t.upper() for t in (require_sdr_targets or {"ADR"})}
-    elif profile == "end-to-end":
-        bdr_expected = {t.upper() for t in (require_bdr_targets or {"SDR", "ADR"})}
-        adr_expected = {t.upper() for t in (require_adr_targets or {"TDR"})}
-        sdr_expected = {t.upper() for t in (require_sdr_targets or {"ADR"})}
-    else:
-        bdr_expected = {t.upper() for t in (require_bdr_targets or {"SDR", "ADR"})}
-        adr_expected = {t.upper() for t in (require_adr_targets or {"TDR"})}
-        sdr_expected = {t.upper() for t in (require_sdr_targets or set())}
+    bdr_expected, adr_expected, sdr_expected = _resolve_profile_expectations(
+        profile=profile,
+        require_bdr_targets=require_bdr_targets,
+        require_adr_targets=require_adr_targets,
+        require_sdr_targets=require_sdr_targets,
+    )
 
     graph._ensure_index()
     node_map = graph._nodes_by_id
     gaps: list[dict[str, Any]] = []
+    bdr_severity = "error" if strict_errors else "warning"
 
     for node in graph.nodes:
         rtype = (node.record_type or "").upper()
         status = (node.status or "").strip().lower()
-        related_types = _related_record_types(node, graph, node_map)
+        is_autonomous = _is_autonomous_record(node)
 
-        is_retired = status in {"superseded", "deprecated", "retired"}
-        is_rejected = status == "rejected"
+        is_retired = status in RETIRED_STATUSES
+        is_rejected = status in INACTIVE_STATUSES
 
-        if not is_retired and not is_rejected:
+        if not is_retired and not is_rejected and not is_autonomous:
+            related_types = _related_record_types(node, graph, node_map)
             for rec_type, expected, rule, sev in (
-                ("BDR", bdr_expected, "bdr_missing_downstream_coverage", "error"),
+                ("BDR", bdr_expected, "bdr_missing_downstream_coverage", bdr_severity),
                 ("SDR", sdr_expected, "sdr_missing_downstream_coverage", "warning"),
                 ("ADR", adr_expected, "adr_missing_downstream_coverage", "warning"),
             ):
@@ -144,18 +174,17 @@ def detect_coverage_gaps(
                             }
                         )
 
-        if status in {"superseded", "deprecated"} and not _has_successor_link(node, graph):
-            # Non-blocking advisory severity: superseded_by backlinks are checked on demand.
+        if status == "superseded" and not _has_successor_link(node, graph):
             gaps.append(
                 {
                     "record_id": node.id,
                     "record_type": rtype,
                     "status": node.status,
-                    "rule": "retired_record_missing_successor",
+                    "rule": "superseded_record_missing_successor",
                     "severity": "warning",
                     "missing_target_types": [],
                     "message": (
-                        f"Record {node.id} has status '{node.status}' without a successor link."
+                        f"Record {node.id} has status 'Superseded' without a successor link."
                     ),
                 }
             )
@@ -237,10 +266,11 @@ def parse_csv_set(raw_value: str | None) -> set[str] | None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Check BtDR-PRO relationship coverage gaps.")
     parser.add_argument("--records-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=SUPPORTED_PROFILES, default="custom")
+    parser.add_argument("--profile", choices=SUPPORTED_PROFILES, default="autonomous")
     parser.add_argument("--bdr-targets", type=str, default=None)
     parser.add_argument("--sdr-targets", type=str, default=None)
     parser.add_argument("--adr-targets", type=str, default=None)
+    parser.add_argument("--strict-errors", action="store_true")
     parser.add_argument("--format", dest="output_format", choices=SUPPORTED_FORMATS, default="text")
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--fail-on-gaps", action="store_true")
@@ -260,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
             require_bdr_targets=parse_csv_set(args.bdr_targets),
             require_adr_targets=parse_csv_set(args.adr_targets),
             require_sdr_targets=parse_csv_set(args.sdr_targets),
+            strict_errors=args.strict_errors,
         )
         write_output(format_report(report, args.output_format), args.output)
         if args.fail_on_gaps and report["summary"]["gaps_count"] > 0:
