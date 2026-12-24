@@ -22,7 +22,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
     with manifest_path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
-        raise ValueError("Manifest root must be a JSON object.")
+        raise TypeError("Manifest root must be a JSON object.")
     return data
 
 
