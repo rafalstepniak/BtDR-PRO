@@ -47,9 +47,9 @@ coverage report
 * **Package license:** Commercial proprietary software; see [LICENSE.md](LICENSE.md) for full terms, permitted use, and restrictions. Unsigned or expired licenses are rejected by default outside explicitly configured local development/test flags.
 * **Specification note:** Underlying BtDR Framework specification documents (if distributed alongside this repository) carry their own publication terms independently of the commercial package license.
 
-
 ## Structure
 
+```text
 btdr-pro/
 ├── README.md
 ├── LICENSE.md
@@ -98,3 +98,4 @@ btdr-pro/
 └── packaging/
     ├── bundle-pro.py
     └── build-manifest.json
+```
