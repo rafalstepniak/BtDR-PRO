@@ -227,13 +227,19 @@ def audit_supersession_consistency(records: list[BtdrRecord]) -> list[dict[str, 
     return findings
 
 
-def load_btdr_records(root_dir: Path, *, strict_evolution: bool = False) -> list[BtdrRecord]:
+def load_btdr_records(
+    root_dir: Path,
+    *,
+    strict_evolution: bool = False,
+    recursive: bool = True,
+) -> list[BtdrRecord]:
     if not root_dir.exists():
         raise FileNotFoundError(f"Records directory does not exist: {root_dir}")
     if not root_dir.is_dir():
         raise NotADirectoryError(f"Records path is not a directory: {root_dir}")
 
-    records = [parse_record_file(path) for path in sorted(root_dir.rglob("*.md"))]
+    md_files = sorted(root_dir.rglob("*.md") if recursive else root_dir.glob("*.md"))
+    records = [parse_record_file(path) for path in md_files]
     findings = audit_supersession_consistency(records)
     if strict_evolution and findings:
         details = "; ".join(str(item["message"]) for item in findings)
