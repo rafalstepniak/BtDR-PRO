@@ -219,15 +219,20 @@ def build_graph_from_records(records: Iterable[Any]) -> TraceabilityGraph:
             rec_id = str(rec.get("id") or "").strip()
             rtype = str(rec.get("record_type") or rec.get("type") or "").upper()
             status = str(rec.get("status") or "Draft")
-            layer = rec.get("layer")
-            scope = rec.get("scope")
-            meta = dict(rec.get("metadata") if isinstance(rec.get("metadata"), dict) else rec)
+            layer_raw = rec.get("layer")
+            layer = str(layer_raw) if layer_raw is not None else None
+            scope_raw = rec.get("scope")
+            scope = str(scope_raw) if scope_raw is not None else None
+            raw_meta = rec.get("metadata")
+            meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else dict(rec)
         else:
             rec_id = str(getattr(rec, "id", "")).strip()
             rtype = str(getattr(rec, "record_type", "") or "").upper()
             status = str(getattr(rec, "status", "Draft") or "Draft")
-            layer = getattr(rec, "layer", None)
-            scope = getattr(rec, "scope", None)
+            layer_raw = getattr(rec, "layer", None)
+            layer = str(layer_raw) if layer_raw is not None else None
+            scope_raw = getattr(rec, "scope", None)
+            scope = str(scope_raw) if scope_raw is not None else None
             raw_meta = getattr(rec, "metadata", None)
             meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
 
