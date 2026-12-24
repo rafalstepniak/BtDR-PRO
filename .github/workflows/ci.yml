@@ -17,6 +17,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: btdr-pro
 
     steps:
       - name: Checkout repository
@@ -27,6 +28,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: btdr-pro/pyproject.toml
 
       - name: Install BtDR-PRO with dev dependencies
         run: |
@@ -51,6 +53,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: btdr-pro
 
     steps:
       - name: Checkout repository
