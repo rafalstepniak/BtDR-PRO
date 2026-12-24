@@ -9,7 +9,7 @@ import json
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -245,7 +245,7 @@ def build_bundle(
         "bundle": bundle_slug,
         "included_packages": included_pkgs,
         "features": [feature_map.get(pkg, f"btdr.pro.{pkg}") for pkg in included_pkgs],
-        "built_at_utc": datetime.now(timezone.utc).isoformat(),
+        "built_at_utc": datetime.now(UTC).isoformat(),
         "files": manifest_entries,
     }
     (target_dir / "bundle-manifest.json").write_text(
@@ -325,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
             archive_format=args.archive,
             dry_run=args.dry_run,
         )
-    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+    except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
