@@ -4,7 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,7 +23,7 @@ def _sign_token(payload: dict, secret: str) -> str:
 
 def test_signed_license_validates_and_checks_package() -> None:
     secret = "test-secret"
-    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 1, tzinfo=UTC)
     payload = {
         "license_id": "LIC-001",
         "customer": "Acme",
@@ -48,8 +48,8 @@ def test_unsigned_license_rejected_without_dev_flag(monkeypatch: pytest.MonkeyPa
 
 def test_expired_license_rejected_even_for_core() -> None:
     secret = "test-secret"
-    past = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    past = datetime(2025, 1, 1, tzinfo=UTC)
+    now = datetime(2026, 12, 1, tzinfo=UTC)
     payload = {
         "license_id": "LIC-OLD",
         "customer": "Acme",
