@@ -1,4 +1,4 @@
-"""Markdown/YAML frontmatter loader and supersession consistency auditor for BtDR-PRO."""
+"""Markdown/YAML frontmatter loader and supersession auditor for BtDR-PRO records."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .graph import EVOLUTION_KEYS, GraphEdge, GraphNode, TraceabilityGraph
+from .graph import EVOLUTION_KEYS
 
 VALID_RECORD_TYPES: tuple[str, ...] = (
     "ADR",
+    "BDR",
+    "SDR",
+    "TDR",
     "REQ",
     "COMP",
     "SPEC",
@@ -25,11 +28,14 @@ _ID_RE = re.compile(r"\b([A-Z]{2,6}-\d{1,6})\b")
 
 
 @dataclass
-class LoadResult:
-    graph: TraceabilityGraph
+class BtdrRecord:
+    id: str
+    record_type: str
+    title: str
+    status: str = ""
+    source_path: Path | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-    loaded_files: list[Path] = field(default_factory=list)
 
 
 def _normalize_evolution_value(value: Any) -> list[str]:
@@ -44,7 +50,8 @@ def _normalize_evolution_value(value: Any) -> list[str]:
             if isinstance(item, str) and item.strip():
                 result.append(item.strip())
         return result
-    return [str(value).strip()] if str(value).strip() else []
+    text = str(value).strip()
+    return [text] if text else []
 
 
 def _parse_scalar(raw: str) -> Any:
@@ -105,7 +112,9 @@ def _infer_record_type(record_id: str, file_path: Path, raw_type: Any) -> str:
     for rtype in VALID_RECORD_TYPES:
         if prefix_source.startswith((f"{rtype}-", rtype)):
             return rtype
-    return raw_type.strip().upper() if isinstance(raw_type, str) and raw_type.strip() else "UNKNOWN"
+    if isinstance(raw_type, str) and raw_type.strip():
+        return raw_type.strip().upper()
+    return "UNKNOWN"
 
 
 def _extract_id_list(value: Any) -> list[str]:
@@ -120,92 +129,113 @@ def _extract_id_list(value: Any) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def audit_supersession_consistency(graph: TraceabilityGraph) -> list[str]:
-    warnings: list[str] = []
-    nodes = graph.nodes
+def parse_record_file(path: Path) -> BtdrRecord:
+    text = path.read_text(encoding="utf-8")
+    meta, _ = parse_frontmatter(text)
 
-    for node_id, node in nodes.items():
-        status = str(node.metadata.get("status", "")).strip().lower()
-        superseded_by = _extract_id_list(node.metadata.get("superseded_by"))
-        supersedes = _extract_id_list(node.metadata.get("supersedes"))
+    record_id = str(meta.get("id") or path.stem).strip().upper()
+    record_type = _infer_record_type(record_id, path, meta.get("type"))
+    title = str(meta.get("title") or path.stem)
+    status = str(meta.get("status") or "").strip()
+
+    metadata = dict(meta)
+    for evo_key in EVOLUTION_KEYS:
+        if evo_key in metadata:
+            normalized = _normalize_evolution_value(metadata[evo_key])
+            metadata[evo_key] = normalized[0] if len(normalized) == 1 else normalized
+
+    return BtdrRecord(
+        id=record_id,
+        record_type=record_type,
+        title=title,
+        status=status,
+        source_path=path,
+        metadata=metadata,
+    )
+
+
+def audit_supersession_consistency(records: list[BtdrRecord]) -> list[dict[str, Any]]:
+    by_id: dict[str, BtdrRecord] = {rec.id: rec for rec in records}
+    findings: list[dict[str, Any]] = []
+
+    for rec in records:
+        status = rec.status.strip().lower()
+        superseded_by = _extract_id_list(rec.metadata.get("superseded_by"))
+        supersedes = _extract_id_list(rec.metadata.get("supersedes"))
 
         if status == "superseded" and not superseded_by:
-            warnings.append(f"{node_id}: status is 'superseded' without 'superseded_by' target.")
+            msg = f"{rec.id}: status is 'superseded' without 'superseded_by' target."
+            rec.warnings.append(msg)
+            findings.append(
+                {"kind": "superseded_without_successor_ref", "record_id": rec.id, "message": msg}
+            )
 
         for target_id in superseded_by:
-            target = nodes.get(target_id)
+            target = by_id.get(target_id)
             if target is None:
-                warnings.append(f"{node_id}: superseded_by references missing node '{target_id}'.")
+                msg = f"{rec.id}: superseded_by references missing node '{target_id}'."
+                rec.warnings.append(msg)
+                findings.append(
+                    {
+                        "kind": "missing_successor_record",
+                        "record_id": rec.id,
+                        "target_id": target_id,
+                        "message": msg,
+                    }
+                )
                 continue
             target_supersedes = _extract_id_list(target.metadata.get("supersedes"))
-            if node_id not in target_supersedes:
-                warnings.append(
-                    f"{node_id}: superseded_by '{target_id}' lacks backlink in 'supersedes'."
+            if rec.id not in target_supersedes:
+                msg = f"{rec.id}: superseded_by '{target_id}' lacks backlink in 'supersedes'."
+                rec.warnings.append(msg)
+                findings.append(
+                    {
+                        "kind": "missing_backlink_supersedes",
+                        "record_id": rec.id,
+                        "target_id": target_id,
+                        "message": msg,
+                    }
                 )
 
         for prev_id in supersedes:
-            prev = nodes.get(prev_id)
+            prev = by_id.get(prev_id)
             if prev is None:
-                warnings.append(f"{node_id}: supersedes references missing node '{prev_id}'.")
+                msg = f"{rec.id}: supersedes references missing node '{prev_id}'."
+                rec.warnings.append(msg)
+                findings.append(
+                    {
+                        "kind": "missing_predecessor_record",
+                        "record_id": rec.id,
+                        "target_id": prev_id,
+                        "message": msg,
+                    }
+                )
                 continue
             prev_superseded_by = _extract_id_list(prev.metadata.get("superseded_by"))
-            if node_id not in prev_superseded_by:
-                warnings.append(
-                    f"{node_id}: supersedes '{prev_id}' lacks backlink in 'superseded_by'."
+            if rec.id not in prev_superseded_by:
+                msg = f"{rec.id}: supersedes '{prev_id}' lacks backlink in 'superseded_by'."
+                prev.warnings.append(msg)
+                findings.append(
+                    {
+                        "kind": "missing_backlink_superseded_by",
+                        "record_id": rec.id,
+                        "target_id": prev_id,
+                        "message": msg,
+                    }
                 )
 
-    return warnings
+    return findings
 
 
-def load_records(root_dir: Path, *, strict_evolution: bool = False) -> LoadResult:
-    graph = TraceabilityGraph()
-    result = LoadResult(graph=graph)
-
+def load_btdr_records(root_dir: Path, *, strict_evolution: bool = False) -> list[BtdrRecord]:
     if not root_dir.exists():
-        result.errors.append(f"Records directory does not exist: {root_dir}")
-        return result
+        raise FileNotFoundError(f"Records directory does not exist: {root_dir}")
+    if not root_dir.is_dir():
+        raise NotADirectoryError(f"Records path is not a directory: {root_dir}")
 
-    md_files = sorted(root_dir.rglob("*.md"))
-    for path in md_files:
-        result.loaded_files.append(path)
-        text = path.read_text(encoding="utf-8")
-        meta, _ = parse_frontmatter(text)
-
-        raw_id = str(meta.get("id") or path.stem).strip().upper()
-        record_type = _infer_record_type(raw_id, path, meta.get("type"))
-        title = str(meta.get("title") or path.stem)
-
-        metadata = dict(meta)
-        for evo_key in EVOLUTION_KEYS:
-            if evo_key in metadata:
-                normalized = _normalize_evolution_value(metadata[evo_key])
-                metadata[evo_key] = normalized[0] if len(normalized) == 1 else normalized
-
-        node = GraphNode(
-            node_id=raw_id,
-            record_type=record_type,
-            title=title,
-            source_path=path,
-            metadata=metadata,
-        )
-        graph.add_node(node)
-
-        for key, value in meta.items():
-            if key in EVOLUTION_KEYS or key in {"id", "type", "title", "status"}:
-                continue
-            if key.endswith("_ids") or key in {"depends_on", "implements", "verifies", "traces_to"}:
-                for target_id in _extract_id_list(value):
-                    graph.add_edge(
-                        GraphEdge(
-                            source_id=raw_id,
-                            target_id=target_id,
-                            relation=key,
-                        )
-                    )
-
-    evo_warnings = audit_supersession_consistency(graph)
-    result.warnings.extend(evo_warnings)
-    if strict_evolution and evo_warnings:
-        result.errors.extend(evo_warnings)
-
-    return result
+    records = [parse_record_file(path) for path in sorted(root_dir.rglob("*.md"))]
+    findings = audit_supersession_consistency(records)
+    if strict_evolution and findings:
+        details = "; ".join(str(item["message"]) for item in findings)
+        raise ValueError(f"Evolution consistency check failed: {details}")
+    return records
