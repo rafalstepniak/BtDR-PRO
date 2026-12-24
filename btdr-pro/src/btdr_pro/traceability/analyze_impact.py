@@ -45,20 +45,20 @@ def _collect_downstream_edges(
     for edge in graph.edges:
         if not include_evolution and edge.relation_type in EVOLUTION_KEYS:
             continue
-        key = (edge.source, edge.target, edge.relation_type)
-        if key not in seen:
-            seen.add(key)
+        edge_key = (edge.source, edge.target, edge.relation_type)
+        if edge_key not in seen:
+            seen.add(edge_key)
             edges.append(edge)
 
     for node in graph.nodes:
         meta = node.metadata if isinstance(node.metadata, dict) else {}
-        for key in LINKAGE_KEYS:
-            raw_parents = meta.get(key)
+        for linkage_key in LINKAGE_KEYS:
+            raw_parents = meta.get(linkage_key)
             parents = [raw_parents] if isinstance(raw_parents, str) else list(raw_parents or [])
             for parent_id in parents:
                 if isinstance(parent_id, str) and parent_id.strip() and parent_id in node_map:
                     parent = parent_id.strip()
-                    rel = f"{key}_downstream"
+                    rel = f"{linkage_key}_downstream"
                     key_tuple = (parent, node.id, rel)
                     if key_tuple not in seen:
                         seen.add(key_tuple)
