@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from btdr_pro.core.graph import GraphEdge, GraphNode, TraceabilityGraph, build_graph_from_records
+from btdr_pro.core.graph import GraphNode, TraceabilityGraph, build_graph_from_records
 from btdr_pro.core.loader import load_btdr_records
 from btdr_pro.traceability.analyze_impact import analyze_impact
 from btdr_pro.traceability.check_coverage_gaps import detect_coverage_gaps
@@ -43,8 +43,8 @@ def _build_fixture_graph(tmp_path: Path) -> TraceabilityGraph:
         record_id="BDR-0001",
         record_type="bdr",
         extra_frontmatter=[
-            "implements_sdr: [SDR-0001]",
-            "implements_adr: [ADR-0001]",
+            "business_initiatives: [INIT-001]",
+            "regulatory_refs: [POL-001]",
         ],
     )
     _write_record(
@@ -60,8 +60,8 @@ def _build_fixture_graph(tmp_path: Path) -> TraceabilityGraph:
         record_id="ADR-0001",
         record_type="adr",
         extra_frontmatter=[
-            "implements_bdr: [BDR-0001]",
             "implements_sdr: [SDR-0001]",
+            "implements_bdr: [BDR-0001]",
         ],
     )
     _write_record(
@@ -74,22 +74,6 @@ def _build_fixture_graph(tmp_path: Path) -> TraceabilityGraph:
 
     records = load_btdr_records(tmp_path)
     graph = build_graph_from_records(records)
-
-    # Ensure explicit typed edges match end-to-end coverage expectations even if frontmatter
-    # keys are parsed as generic metadata.
-    existing_keys = {(e.source, e.target, e.relation_type) for e in graph.edges}
-    extra_edges = [
-        GraphEdge(source="BDR-0001", target="SDR-0001", relation_type="decomposes_to"),
-        GraphEdge(source="BDR-0001", target="ADR-0001", relation_type="realized_by"),
-        GraphEdge(source="SDR-0001", target="ADR-0001", relation_type="realized_by"),
-        GraphEdge(source="ADR-0001", target="TDR-0001", relation_type="verified_by"),
-    ]
-    for edge in extra_edges:
-        key = (edge.source, edge.target, edge.relation_type)
-        if key not in existing_keys:
-            graph.edges.append(edge)
-            existing_keys.add(key)
-
     graph.invalidate_index()
     graph._ensure_index()
     return graph
@@ -97,7 +81,13 @@ def _build_fixture_graph(tmp_path: Path) -> TraceabilityGraph:
 
 def test_coverage_gaps_end_to_end_clean(tmp_path: Path) -> None:
     graph = _build_fixture_graph(tmp_path)
-    report = detect_coverage_gaps(graph, profile="end-to-end")
+    report = detect_coverage_gaps(
+        graph,
+        profile="end-to-end",
+        require_bdr_targets={"SDR"},
+        require_sdr_targets={"ADR"},
+        require_adr_targets={"TDR"},
+    )
     assert report["summary"]["errors_count"] == 0
 
 
