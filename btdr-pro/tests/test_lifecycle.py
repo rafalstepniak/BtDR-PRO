@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -164,7 +165,15 @@ def test_cli_allow_unsigned_smoke(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("BTDR_PRO_LICENSE_KEY", "dev-lifecycle-smoke")
+    payload = json.dumps(
+        {
+            "customer": "dev-smoke",
+            "features": ["btdr.pro.core", "btdr.pro.lifecycle"],
+            "packages": ["core", "lifecycle"],
+            "expires_at": "2099-12-31",
+        }
+    )
+    monkeypatch.setenv("BTDR_PRO_LICENSE_KEY", payload)
     _write_record(
         tmp_path,
         "ADR-0001.md",
@@ -201,4 +210,3 @@ def test_cli_allow_unsigned_smoke(
     out = capsys.readouterr().out
     assert '"stale_count": 1' in out
     assert '"new_status": "Superseded"' in out
-
