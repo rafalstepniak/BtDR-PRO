@@ -44,6 +44,13 @@ def validate_transition(current_status: str, target_status: str) -> None:
         )
 
 
+def _resolve_source_path(rec: Any) -> Path:
+    raw_path = getattr(rec, "source_path", None)
+    if raw_path is None:
+        raise ValueError(f"Record '{rec.id}' is missing source_path.")
+    return raw_path if isinstance(raw_path, Path) else Path(raw_path)
+
+
 def supersede_record(
     records_dir: Path,
     record_id: str,
@@ -70,7 +77,7 @@ def supersede_record(
         raise FileNotFoundError(f"Successor record not found: {target_id}")
 
     source_rec = by_id[source_id]
-    source_path = Path(source_rec.source_path)
+    source_path = _resolve_source_path(source_rec)
     raw_source = source_path.read_text(encoding="utf-8")
     src_fm, src_body = split_frontmatter(raw_source)
 
@@ -81,7 +88,7 @@ def supersede_record(
     if current_status == "superseded" and target_id in existing_successors:
         pass
     else:
-        validate_transition(source_rec.status, "Superseded")
+        validate_transition(source_rec.status or "", "Superseded")
 
     updated_files: list[str] = []
     src_fm["id"] = src_fm.get("id") or source_id
@@ -98,7 +105,7 @@ def supersede_record(
             atomic_write_text(source_path, new_source_text)
 
     if successor_rec is not None:
-        succ_path = Path(successor_rec.source_path)
+        succ_path = _resolve_source_path(successor_rec)
         raw_succ = succ_path.read_text(encoding="utf-8")
         succ_fm, succ_body = split_frontmatter(raw_succ)
         supersedes = normalize_list_field(succ_fm.get("supersedes"))
