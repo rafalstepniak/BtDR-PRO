@@ -64,7 +64,9 @@ def detect_stale_decisions(
                     "status": rec.status,
                     "anchor_date": anchor.isoformat(),
                     "age_days": age_days,
-                    "recommendation": "review_or_deprecate" if status_lower == "accepted" else "triage",
+                    "recommendation": (
+                        "review_or_deprecate" if status_lower == "accepted" else "triage"
+                    ),
                 }
             )
 
