@@ -159,7 +159,12 @@ def test_detect_stale_rejects_negative_max_age(tmp_path: Path) -> None:
         detect_stale_decisions(tmp_path, max_age_days=-1, as_of=date(2026, 12, 26))
 
 
-def test_cli_allow_unsigned_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_allow_unsigned_smoke(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BTDR_PRO_LICENSE_KEY", "dev-lifecycle-smoke")
     _write_record(
         tmp_path,
         "ADR-0001.md",
@@ -196,3 +201,4 @@ def test_cli_allow_unsigned_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[
     out = capsys.readouterr().out
     assert '"stale_count": 1' in out
     assert '"new_status": "Superseded"' in out
+
