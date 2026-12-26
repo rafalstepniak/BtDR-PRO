@@ -1,6 +1,6 @@
 # BtDR-PRO — `traceability` Package Documentation
 
-Complete documentation for the **`traceability`** package (`Traceability & Impact`, license feature `btdr.pro.traceability`, dependency: `core`) in **BtDR-PRO**. It covers module architecture, separation from the base `btdr-framework`, full alignment with the **BtDR Framework** specification (`BDR`, `SDR`, `ADR`, `TDR`), and a reference for every script in this package.
+Complete documentation for the **`traceability`** package (`Traceability & Impact`, license feature `btdr.pro.traceability`, dependency: `core`) in **BtDR-PRO**. It covers module architecture, separation from the base `btdr-framework`, alignment with the **BtDR Framework** specification (`BDR`, `SDR`, `ADR`, `TDR`), and a reference for every script in this package.
 
 ---
 
@@ -13,9 +13,9 @@ The `traceability` package builds, traverses, analyzes impact on, and audits rel
 | Module File | CLI Command | Primary Responsibility | Output Formats |
 | --- | --- | --- | --- |
 | `build_traceability_graph.py` | `btdr-pro-graph` | Builds relationship graphs with modular profiles (`autonomous`, `direct`, `systems`, `end-to-end`, `all`) and metadata filters | `json`, `dot`, `mermaid` |
-| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Traces lineage and dependencies (`upstream`, `downstream`, `both`) using graph edges and node metadata | `text`, `json`, `mermaid` |
+| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Traces lineage and dependencies (`upstream`, `downstream`, `both`) using graph edges and node metadata *(optional/roadmap if not yet present in your checkout)* | `text`, `json`, `mermaid` |
 | `analyze_impact.py` | `btdr-pro-impact` | Analyzes downstream impact cascades on change/retirement (`modify`, `supersede`, `deprecate`), excludes `Rejected`, and detects broken chains | `text`, `json`, `markdown` |
-| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audits relationship coverage gaps (`BDR`, `SDR`, `ADR`, `TDR`) aligned with BtDR profiles and validates successors for retired records | `text`, `json`, `markdown` |
+| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audits relationship coverage gaps (`BDR`, `SDR`, `ADR`, `TDR`) aligned with BtDR profiles and validates successors for `Superseded` records | `text`, `json`, `markdown` |
 
 ---
 
@@ -27,14 +27,14 @@ All scripts in the `traceability` package share the same core data structures:
 * **`btdr_pro.core.graph.build_graph_from_records(records)`** — builds a `TraceabilityGraph` containing nodes (`GraphNode`) and edges (`GraphEdge`).
 * **`btdr_pro.core.licensing`** — verifies entitlements for the `traceability` package (`btdr.pro.traceability`).
 
-### Supported Relationships and Lifecycle (`records-attributes-spec.md`)
+### Supported Relationships and Lifecycle (`records-attributes-spec.md` & `framework-spec.md`)
 
 Scripts inspect both explicit graph edges (`GraphEdge`) and declarations stored in node metadata (`metadata` / `attributes`):
 
 * **Upstream relationships (`implements_*`):** `implements_bdr` (on `SDR`/`ADR`), `implements_sdr` (on `ADR`).
 * **Verification links (`validates_*`):** `validates_bdr`, `validates_sdr`, `validates_adr` (on `TDR`).
-* **Evolutionary links:** `supersedes` (on the new record) and `superseded_by` (required on records with status `Superseded`).
-* **Lifecycle statuses:** `Draft`, `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded`.
+* **Evolutionary links:** `supersedes` (on the replacing record) and `superseded_by` (expected on records with status `Superseded`).
+* **Lifecycle statuses:** `Draft`, `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded`. `Deprecated` and `Superseded` are independent terminal states; retiring a decision as `Deprecated` does not require a successor link. Starting a new decision after retirement begins a new record lifecycle.
 
 ---
 
@@ -152,7 +152,7 @@ python src/btdr_pro/traceability/analyze_impact.py \
 
 ### 3.4 `check_coverage_gaps.py` (`btdr-pro-coverage-gaps`)
 
-Audits the graph for missing links in the decision-to-design chain (`BDR`, `SDR`, `ADR`, `TDR`) and incomplete record retirements. Aligns rules with BtDR profiles (`autonomous`, `direct`, `systems`, `end-to-end`, `custom`) and supports CI/CD enforcement via `--fail-on-gaps`.
+Audits the graph for missing links in the decision-to-design chain (`BDR`, `SDR`, `ADR`, `TDR`) and incomplete `Superseded` retirements. Aligns rules with BtDR profiles (`autonomous`, `direct`, `systems`, `end-to-end`, `custom`), honors record-level `autonomous` exemptions, and supports CI/CD enforcement via `--fail-on-gaps` and `strict_errors` (in API/library usage).
 
 #### CLI Parameters
 
@@ -167,18 +167,18 @@ Audits the graph for missing links in the decision-to-design chain (`BDR`, `SDR`
 
 #### Default Profile Rules
 
-* `autonomous` — no cross-registry coverage requirements (still checks successor links on retired records).
-* `direct` — `BDR` requires `ADR`.
+* `autonomous` — no cross-registry coverage requirements (still checks successor links on `Superseded` records).
+* `direct` — `BDR` requires `ADR` (unless exempted as autonomous).
 * `systems` — `BDR` requires `SDR,ADR`; `SDR` requires `ADR`.
-* `end-to-end` — `BDR` requires `SDR,ADR`; `SDR` requires `ADR`; `ADR` requires `TDR`.
-* `custom` — defaults to `BDR` requiring `SDR,ADR` and `ADR` requiring `TDR`.
+* `end-to-end` — cascade aligned with BtDR (`BDR` -> `SDR`, `SDR` -> `ADR`, `ADR` -> `TDR`, with overrides supported), allowing autonomous records.
+* `custom` — configurable defaults (e.g., `BDR` -> `SDR,ADR`, `ADR` -> `TDR` when overrides are omitted).
 
 #### Checked Rules
 
-1. `bdr_missing_downstream_coverage` *(severity: `error`)* — an active `BDR` record (not `Rejected`, `Deprecated`, `Superseded`, or `retired`) lacks links to all required target types.
+1. `bdr_missing_downstream_coverage` *(severity: `error` in strict mode / profile default, `warning` when softened)* — an active `BDR` record (not `Rejected`, `Deprecated`, `Superseded`, `retired`, or `autonomous`) lacks links to all required target types.
 2. `sdr_missing_downstream_coverage` *(severity: `warning`)* — an active `SDR` record lacks links to all required target types.
 3. `adr_missing_downstream_coverage` *(severity: `warning`)* — an active `ADR` record lacks links to all required target types.
-4. `retired_record_missing_successor` *(severity: `error`)* — a record with status `superseded` or `deprecated` lacks a successor relationship (`superseded_by`, `replaced_by`, `supersedes`) or equivalent metadata entry.
+4. `superseded_record_missing_successor` *(severity: `warning`)* — a record with status `Superseded` lacks a successor relationship (`superseded_by`, `replaced_by`, `supersedes`) or equivalent metadata entry. `Deprecated` is treated as a terminal retirement without requiring a successor.
 
 #### Usage Examples
 
@@ -195,7 +195,7 @@ python src/btdr_pro/traceability/check_coverage_gaps.py \
 
 ## 4. Typical Workflow in the `traceability` Package
 
-1. **Audit current state:** run `check_coverage_gaps.py --profile end-to-end --fail-on-gaps` to catch missing links and retired records without a successor.
-2. **Explore a specific decision:** use `trace_btdr_lineage.py --direction both` to see where a record originates and what builds upon it.
+1. **Audit current state:** run `check_coverage_gaps.py --profile end-to-end --fail-on-gaps` to catch missing links and `Superseded` records without a successor.
+2. **Explore a specific decision:** use `trace_btdr_lineage.py --direction both` (when enabled) to see where a record originates and what builds upon it.
 3. **Simulate a change before PR/RFC:** run `analyze_impact.py --mode supersede` (or `deprecate`) to assess high-risk records and potential `broken_chains`.
 4. **Generate visual and data artifacts:** use `build_traceability_graph.py` with your target profile (`json` for downstream scripts, `mermaid` or `dot` for documentation and reviews).
