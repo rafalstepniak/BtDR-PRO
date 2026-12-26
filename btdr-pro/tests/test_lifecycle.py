@@ -194,4 +194,3 @@ def test_cli_allow_unsigned_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[
     out = capsys.readouterr().out
     assert '"stale_count": 1' in out
     assert '"new_status": "Superseded"' in out
-```[cite: 6]
