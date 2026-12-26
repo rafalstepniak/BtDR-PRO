@@ -5,16 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from btdr_pro.lifecycle.detect_stale_decisions import (
-    detect_stale_decisions,
-    main as stale_main,
-)
-from btdr_pro.lifecycle.supersede_record import (
-    LifecycleTransitionError,
-    main as supersede_main,
-    supersede_record,
-)
-from btdr_pro.lifecycle.sync_frontmatter import main as sync_main, sync_frontmatter
+from btdr_pro.lifecycle.detect_stale_decisions import detect_stale_decisions
+from btdr_pro.lifecycle.detect_stale_decisions import main as stale_main
+from btdr_pro.lifecycle.supersede_record import LifecycleTransitionError
+from btdr_pro.lifecycle.supersede_record import main as supersede_main
+from btdr_pro.lifecycle.supersede_record import supersede_record
+from btdr_pro.lifecycle.sync_frontmatter import main as sync_main
+from btdr_pro.lifecycle.sync_frontmatter import sync_frontmatter
 
 
 def _write_record(tmp_path: Path, filename: str, content: str) -> Path:
@@ -66,7 +63,7 @@ def test_supersede_blocks_deprecated_rejected_and_self_loop(tmp_path: Path) -> N
     )
 
     with pytest.raises(LifecycleTransitionError):
-        supersede_record(tmp_path, "BDR-0001", "BDR-0002", dry_run=True)
+        supersede_record(tmp_path, "BDR-0001", "ADR-0002", dry_run=True)
 
     with pytest.raises(LifecycleTransitionError):
         supersede_record(tmp_path, "ADR-0003", "ADR-0004", dry_run=True)
@@ -197,3 +194,4 @@ def test_cli_allow_unsigned_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[
     out = capsys.readouterr().out
     assert '"stale_count": 1' in out
     assert '"new_status": "Superseded"' in out
+```[cite: 6]
