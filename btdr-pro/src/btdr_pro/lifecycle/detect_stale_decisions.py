@@ -51,7 +51,7 @@ def detect_stale_decisions(
         if is_autonomous and not include_autonomous:
             continue
 
-        anchor = _parse_iso_date(rec.effective_from) or _parse_iso_date(meta.get("date"))
+        anchor = _parse_iso_date(meta.get("effective_from")) or _parse_iso_date(meta.get("date"))
         if anchor is None:
             continue
 
