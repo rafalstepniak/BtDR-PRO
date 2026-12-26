@@ -1,6 +1,6 @@
 # BtDR-PRO — Dokumentacja pakietu `traceability`
 
-Kompletna dokumentacja pakietu **`traceability`** (`Traceability & Impact`, cecha licencyjna `btdr.pro.traceability`, zależność: `core`) w pakiecie **BtDR-PRO**. Obejmuje architekturę modułu, rozdział względem bazowego `btdr-framework`, pełną zgodność ze specyfikacją **BtDR Framework** (`BDR`, `SDR`, `ADR`, `TDR`) oraz opis wszystkich skryptów w tym pakiecie.
+Kompletna dokumentacja pakietu **`traceability`** (`Traceability & Impact`, cecha licencyjna `btdr.pro.traceability`, zależność: `core`) w pakiecie **BtDR-PRO**. Obejmuje architekturę modułu, rozdział względem bazowego `btdr-framework`, zgodność ze specyfikacją **BtDR Framework** (`BDR`, `SDR`, `ADR`, `TDR`) oraz opis skryptów w tym pakiecie.
 
 ---
 
@@ -13,9 +13,9 @@ Pakiet `traceability` odpowiada za budowanie, przeglądanie, analizę wpływu or
 | Plik modułu | Komenda CLI | Główna odpowiedzialność | Formaty wyjściowe |
 | --- | --- | --- | --- |
 | `build_traceability_graph.py` | `btdr-pro-graph` | Budowa grafu powiązań z profilami modularnymi (`autonomous`, `direct`, `systems`, `end-to-end`, `all`) i filtrami metadanych | `json`, `dot`, `mermaid` |
-| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Śledzenie linii pochodzenia i zależności (`upstream`, `downstream`, `both`) z wykorzystaniem krawędzi grafu i metadanych | `text`, `json`, `mermaid` |
+| `trace_btdr_lineage.py` | `btdr-pro-lineage` | Śledzenie linii pochodzenia i zależności (`upstream`, `downstream`, `both`) z wykorzystaniem krawędzi grafu i metadanych *(opcjonalnie/roadmapa, jeśli nie ma go w bieżącym drzewie)* | `text`, `json`, `mermaid` |
 | `analyze_impact.py` | `btdr-pro-impact` | Analiza kaskady wpływu przy zmianie/unieważnieniu (`modify`, `supersede`, `deprecate`) z wykluczeniem `Rejected` i wykrywaniem przerwanych łańcuchów | `text`, `json`, `markdown` |
-| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audyt luk w pokryciu relacji (`BDR`, `SDR`, `ADR`, `TDR`) dopasowany do profili BtDR oraz weryfikacja następstwa dla rekordów wycofanych | `text`, `json`, `markdown` |
+| `check_coverage_gaps.py` | `btdr-pro-coverage-gaps` | Audyt luk w pokryciu relacji (`BDR`, `SDR`, `ADR`, `TDR`) dopasowany do profili BtDR oraz weryfikacja następstwa dla rekordów `Superseded` | `text`, `json`, `markdown` |
 
 ---
 
@@ -27,14 +27,14 @@ Wszystkie skrypty z pakietu `traceability` korzystają ze wspólnych struktur z 
 * **`btdr_pro.core.graph.build_graph_from_records(records)`** — buduje obiekt `TraceabilityGraph` zawierający węzły (`GraphNode`) i krawędzie (`GraphEdge`).
 * **`btdr_pro.core.licensing`** — weryfikacja uprawnień do pakietu `traceability` (`btdr.pro.traceability`).
 
-### Obsługiwane relacje i cykl życia (zgodność z `records-attributes-spec.md`)
+### Obsługiwane relacje i cykl życia (zgodność z `records-attributes-spec.md` i `framework-spec.md`)
 
 Skrypty odczytują zarówno jawne krawędzie grafu (`GraphEdge`), jak i deklaracje z metadanych węzłów (`metadata` / `attributes`):
 
 * **Relacje w górę (`implements_*`):** `implements_bdr` (w `SDR`/`ADR`), `implements_sdr` (w `ADR`).
 * **Relacje weryfikujące (`validates_*`):** `validates_bdr`, `validates_sdr`, `validates_adr` (w `TDR`).
-* **Relacje ewolucyjne:** `supersedes` (w nowym rekordzie) oraz `superseded_by` (wymagane w rekordzie ze statusem `Superseded`).
-* **Statusy cyklu życia:** `Draft`, `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded`.
+* **Relacje ewolucyjne:** `supersedes` (w rekordzie zastępującym) oraz `superseded_by` (oczekiwane w rekordzie ze statusem `Superseded`).
+* **Statusy cyklu życia:** `Draft`, `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded`. `Deprecated` i `Superseded` to dwa niezależne stany końcowe; wycofanie decyzji jako `Deprecated` nie wymaga wskazania następcy. Rozpoczęcie nowego podejścia po wycofaniu wymaga nowego rekordu z własnym cyklem życia.
 
 ---
 
@@ -152,7 +152,7 @@ python src/btdr_pro/traceability/analyze_impact.py \
 
 ### 3.4 `check_coverage_gaps.py` (`btdr-pro-coverage-gaps`)
 
-Audytuje graf pod kątem brakujących powiązań w łańcuchu decyzyjno-projektowym (`BDR`, `SDR`, `ADR`, `TDR`) oraz niekompletnych wycofań rekordów. Pozwala dopasować reguły do profili BtDR (`autonomous`, `direct`, `systems`, `end-to-end`, `custom`) i egzekwować je w potokach CI/CD poprzez flagę `--fail-on-gaps`.
+Audytuje graf pod kątem brakujących powiązań w łańcuchu decyzyjno-projektowym (`BDR`, `SDR`, `ADR`, `TDR`) oraz niekompletnych zastąpień `Superseded`. Pozwala dopasować reguły do profili BtDR (`autonomous`, `direct`, `systems`, `end-to-end`, `custom`), respektuje wyłączenia `autonomous` na poziomie rekordu i wspiera egzekwowanie w CI/CD (`--fail-on-gaps` oraz `strict_errors` w wywołaniach programistycznych).
 
 #### Parametry CLI
 
@@ -167,18 +167,18 @@ Audytuje graf pod kątem brakujących powiązań w łańcuchu decyzyjno-projekto
 
 #### Domyślne reguły dla profili
 
-* `autonomous` — brak wymogów powiązań między rejestrami (nadal sprawdzane następstwo dla wycofanych rekordów).
-* `direct` — `BDR` wymaga `ADR`.
+* `autonomous` — brak wymogów powiązań między rejestrami (nadal sprawdzane następstwo dla rekordów `Superseded`).
+* `direct` — `BDR` wymaga `ADR` (chyba że rekord jest oznaczony jako autonomiczny).
 * `systems` — `BDR` wymaga `SDR,ADR`; `SDR` wymaga `ADR`.
-* `end-to-end` — `BDR` wymaga `SDR,ADR`; `SDR` wymaga `ADR`; `ADR` wymaga `TDR`.
-* `custom` — domyślnie `BDR` wymaga `SDR,ADR`, `ADR` wymaga `TDR`.
+* `end-to-end` — kaskada zgodna z BtDR (`BDR` -> `SDR`, `SDR` -> `ADR`, `ADR` -> `TDR`, z obsługą nadpisań), z dopuszczeniem rekordów autonomicznych.
+* `custom` — konfigurowalne wartości domyślne (np. `BDR` -> `SDR,ADR`, `ADR` -> `TDR` przy braku nadpisań).
 
 #### Sprawdzane reguły
 
-1. `bdr_missing_downstream_coverage` *(severity: `error`)* — aktywny rekord `BDR` (inny niż `Rejected`, `Deprecated`, `Superseded`, `retired`) nie ma powiązań do wszystkich wymaganych typów.
+1. `bdr_missing_downstream_coverage` *(severity: `error` w trybie ścisłym / domyślnym profilu, `warning` po złagodzeniu)* — aktywny rekord `BDR` (inny niż `Rejected`, `Deprecated`, `Superseded`, `retired` lub `autonomous`) nie ma powiązań do wszystkich wymaganych typów.
 2. `sdr_missing_downstream_coverage` *(severity: `warning`)* — aktywny rekord `SDR` nie ma powiązań do wszystkich wymaganych typów.
 3. `adr_missing_downstream_coverage` *(severity: `warning`)* — aktywny rekord `ADR` nie ma powiązań do wszystkich wymaganych typów.
-4. `retired_record_missing_successor` *(severity: `error`)* — rekord o statusie `superseded` lub `deprecated` nie posiada relacji następstwa (`superseded_by`, `replaced_by`, `supersedes`) ani odpowiedniego wpisu w metadanych.
+4. `superseded_record_missing_successor` *(severity: `warning`)* — rekord o statusie `Superseded` nie posiada relacji następstwa (`superseded_by`, `replaced_by`, `supersedes`) ani odpowiedniego wpisu w metadanych. `Deprecated` jest traktowane jako terminalne wycofanie bez wymogu następcy.
 
 #### Przykłady użycia
 
@@ -195,7 +195,7 @@ python src/btdr_pro/traceability/check_coverage_gaps.py \
 
 ## 4. Typowy przepływ pracy (workflow) w pakiecie `traceability`
 
-1. **Audyt bieżącego stanu:** uruchom `check_coverage_gaps.py --profile end-to-end --fail-on-gaps`, aby wychwycić brakujące powiązania oraz wycofane rekordy bez następcy.
-2. **Eksploracja konkretnej decyzji:** użyj `trace_btdr_lineage.py --direction both`, aby zobaczyć skąd wynika rekord i co na nim bazuje.
+1. **Audyt bieżącego stanu:** uruchom `check_coverage_gaps.py --profile end-to-end --fail-on-gaps`, aby wychwycić brakujące powiązania oraz rekordy `Superseded` bez następcy.
+2. **Eksploracja konkretnej decyzji:** użyj `trace_btdr_lineage.py --direction both` (gdy moduł jest włączony), aby zobaczyć skąd wynika rekord i co na nim bazuje.
 3. **Symulacja zmiany przed PR/RFC:** uruchom `analyze_impact.py --mode supersede` (lub `deprecate`), aby ocenić rekordy wysokiego ryzyka i ewentualne `broken_chains`.
 4. **Generowanie artefaktów wizualnych i danych:** użyj `build_traceability_graph.py` z wybranym profilem (`json` dla dalszych skryptów, `mermaid` lub `dot` do dokumentacji i przeglądów).
