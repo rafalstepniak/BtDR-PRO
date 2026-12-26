@@ -11,13 +11,20 @@ from typing import Any
 
 from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
+from btdr_pro.lifecycle._frontmatter import (
+    atomic_write_text,
+    dump_frontmatter,
+    normalize_list_field,
+    split_frontmatter,
+)
 
+# Deprecated and Superseded are independent terminal states (framework-spec.md).
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"proposed", "rejected"},
     "proposed": {"draft", "accepted", "rejected"},
     "accepted": {"superseded", "deprecated"},
-    "superseded": {"superseded"},
-    "deprecated": {"deprecated"},
+    "superseded": set(),
+    "deprecated": set(),
     "rejected": set(),
 }
 
@@ -26,81 +33,8 @@ class LifecycleTransitionError(ValueError):
     """Raised when a lifecycle transition violates BtDR state rules."""
 
 
-def _normalize_list_field(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        cleaned = value.strip()
-        return [cleaned] if cleaned else []
-    if isinstance(value, (list, tuple, set)):
-        out: list[str] = []
-        for item in value:
-            if item is not None:
-                cleaned = str(item).strip()
-                if cleaned and cleaned not in out:
-                    out.append(cleaned)
-        return out
-    return [str(value).strip()]
-
-
-def _split_frontmatter(raw_text: str) -> tuple[dict[str, Any], str]:
-    lines = raw_text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return {}, raw_text
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            end_idx = idx
-            break
-    if end_idx is None:
-        return {}, raw_text
-    fm_lines = lines[1:end_idx]
-    body = "".join(lines[end_idx + 1 :])
-    data: dict[str, Any] = {}
-    current_key: str | None = None
-    for raw in fm_lines:
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("- ") and current_key:
-            data.setdefault(current_key, []).append(stripped[2:].strip().strip('"').strip("'"))
-            continue
-        if ":" in raw:
-            key, val = raw.split(":", 1)
-            key = key.strip()
-            val_clean = val.strip().strip('"').strip("'")
-            current_key = key
-            if val_clean == "":
-                data[key] = []
-            elif val_clean.lower() in {"true", "false"}:
-                data[key] = val_clean.lower() == "true"
-            else:
-                data[key] = val_clean
-    return data, body
-
-
-def _dump_frontmatter(data: dict[str, Any], body: str) -> str:
-    out_lines = ["---"]
-    for key, val in data.items():
-        if isinstance(val, list):
-            if not val:
-                out_lines.append(f"{key}: []")
-            else:
-                out_lines.append(f"{key}:")
-                for item in val:
-                    out_lines.append(f"  - {item}")
-        elif isinstance(val, bool):
-            out_lines.append(f"{key}: {'true' if val else 'false'}")
-        else:
-            out_lines.append(f"{key}: {val}")
-    out_lines.append("---")
-    content = "\n".join(out_lines) + "\n"
-    if body:
-        return content + (body if body.startswith("\n") else "\n" + body)
-    return content
-
-
 def validate_transition(current_status: str, target_status: str) -> None:
+    """Validates a lifecycle status transition against BtDR Framework rules."""
     cur = current_status.strip().lower()
     tgt = target_status.strip().lower()
     allowed = ALLOWED_TRANSITIONS.get(cur, set())
@@ -116,6 +50,7 @@ def supersede_record(
     successor_id: str,
     *,
     dry_run: bool = True,
+    require_successor_exists: bool = False,
 ) -> dict[str, Any]:
     """Marks record_id as Superseded by successor_id and links supersedes on successor."""
     source_id = record_id.strip()
@@ -130,40 +65,51 @@ def supersede_record(
     if source_id not in by_id:
         raise FileNotFoundError(f"Record not found: {source_id}")
 
-    source_rec = by_id[source_id]
-    validate_transition(source_rec.status, "Superseded")
+    successor_rec = by_id.get(target_id)
+    if require_successor_exists and successor_rec is None:
+        raise FileNotFoundError(f"Successor record not found: {target_id}")
 
-    updated_files: list[str] = []
+    source_rec = by_id[source_id]
     source_path = Path(source_rec.source_path)
     raw_source = source_path.read_text(encoding="utf-8")
-    src_fm, src_body = _split_frontmatter(raw_source)
+    src_fm, src_body = split_frontmatter(raw_source)
+
+    current_status = (source_rec.status or "").strip().lower()
+    existing_successors = normalize_list_field(src_fm.get("superseded_by"))
+
+    # Allow idempotent re-run when already Superseded by the exact same successor.
+    if current_status == "superseded" and target_id in existing_successors:
+        pass
+    else:
+        validate_transition(source_rec.status, "Superseded")
+
+    updated_files: list[str] = []
     src_fm["id"] = src_fm.get("id") or source_id
     src_fm["status"] = "Superseded"
-    successors = _normalize_list_field(src_fm.get("superseded_by"))
+    successors = list(existing_successors)
     if target_id not in successors:
         successors.append(target_id)
     src_fm["superseded_by"] = successors
 
-    new_source_text = _dump_frontmatter(src_fm, src_body)
+    new_source_text = dump_frontmatter(src_fm, src_body)
     if new_source_text != raw_source:
         updated_files.append(str(source_path))
         if not dry_run:
-            source_path.write_text(new_source_text, encoding="utf-8")
+            atomic_write_text(source_path, new_source_text)
 
-    successor_rec = by_id.get(target_id)
     if successor_rec is not None:
         succ_path = Path(successor_rec.source_path)
         raw_succ = succ_path.read_text(encoding="utf-8")
-        succ_fm, succ_body = _split_frontmatter(raw_succ)
-        supersedes = _normalize_list_field(succ_fm.get("supersedes"))
+        succ_fm, succ_body = split_frontmatter(raw_succ)
+        supersedes = normalize_list_field(succ_fm.get("supersedes"))
         if source_id not in supersedes:
             supersedes.append(source_id)
         succ_fm["supersedes"] = supersedes
-        new_succ_text = _dump_frontmatter(succ_fm, succ_body)
+        new_succ_text = dump_frontmatter(succ_fm, succ_body)
         if new_succ_text != raw_succ:
             updated_files.append(str(succ_path))
             if not dry_run:
-                succ_path.write_text(new_succ_text, encoding="utf-8")
+                atomic_write_text(succ_path, new_succ_text)
 
     return {
         "record_id": source_id,
@@ -180,6 +126,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--records-dir", type=Path, required=True)
     parser.add_argument("--record-id", type=str, required=True)
     parser.add_argument("--successor-id", type=str, required=True)
+    parser.add_argument("--require-successor-exists", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--allow-unsigned", action="store_true")
     return parser.parse_args(argv)
@@ -194,9 +141,10 @@ def main(argv: list[str] | None = None) -> int:
             args.record_id,
             args.successor_id,
             dry_run=not args.apply,
+            require_successor_exists=args.require_successor_exists,
         )
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-    except (FileNotFoundError, ValueError, LicenseError) as exc:
+    except (FileNotFoundError, NotADirectoryError, ValueError, LicenseError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0
