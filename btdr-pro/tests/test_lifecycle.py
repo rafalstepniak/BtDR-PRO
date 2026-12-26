@@ -7,9 +7,11 @@ import pytest
 
 from btdr_pro.lifecycle.detect_stale_decisions import detect_stale_decisions
 from btdr_pro.lifecycle.detect_stale_decisions import main as stale_main
-from btdr_pro.lifecycle.supersede_record import LifecycleTransitionError
+from btdr_pro.lifecycle.supersede_record import (
+    LifecycleTransitionError,
+    supersede_record,
+)
 from btdr_pro.lifecycle.supersede_record import main as supersede_main
-from btdr_pro.lifecycle.supersede_record import supersede_record
 from btdr_pro.lifecycle.sync_frontmatter import main as sync_main
 from btdr_pro.lifecycle.sync_frontmatter import sync_frontmatter
 
