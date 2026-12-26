@@ -11,10 +11,11 @@ from typing import Any
 
 from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.core.loader import load_btdr_records
-from btdr_pro.lifecycle.supersede_record import (
-    _dump_frontmatter,
-    _normalize_list_field,
-    _split_frontmatter,
+from btdr_pro.lifecycle._frontmatter import (
+    atomic_write_text,
+    dump_frontmatter,
+    normalize_list_field,
+    split_frontmatter,
 )
 
 LIST_FIELDS = (
@@ -44,7 +45,7 @@ def sync_frontmatter(
         if path.suffix.lower() not in {".md", ".markdown"}:
             continue
         raw = path.read_text(encoding="utf-8")
-        fm, body = _split_frontmatter(raw)
+        fm, body = split_frontmatter(raw)
         if not fm:
             continue
 
@@ -56,13 +57,13 @@ def sync_frontmatter(
 
         for field_name in LIST_FIELDS:
             if field_name in fm:
-                fm[field_name] = _normalize_list_field(fm[field_name])
+                fm[field_name] = normalize_list_field(fm[field_name])
 
-        rendered = _dump_frontmatter(fm, body)
+        rendered = dump_frontmatter(fm, body)
         if rendered != raw:
             changed.append(str(path))
             if not dry_run:
-                path.write_text(rendered, encoding="utf-8")
+                atomic_write_text(path, rendered)
 
     return {
         "records_dir": str(records_dir),
