@@ -6,7 +6,8 @@
   "license_file": "LICENSE.md",
   "feature_map": {
     "core": "btdr.pro.core",
-    "traceability": "btdr.pro.traceability"
+    "traceability": "btdr.pro.traceability",
+    "lifecycle": "btdr.pro.lifecycle"
   },
   "shared_core": {
     "modules": [
@@ -26,11 +27,27 @@
         "src/btdr_pro/traceability/docs/README.md"
       ],
       "test_suites": []
+    },
+    "lifecycle": {
+      "modules": [
+        "src/btdr_pro/lifecycle/__init__.py",
+        "src/btdr_pro/lifecycle/_frontmatter.py",
+        "src/btdr_pro/lifecycle/detect_stale_decisions.py",
+        "src/btdr_pro/lifecycle/supersede_record.py",
+        "src/btdr_pro/lifecycle/sync_frontmatter.py"
+      ],
+      "test_suites": [
+        "tests/test_lifecycle.py"
+      ]
     }
   },
   "bundles": {
     "traceability-pro": {
       "include_packages": ["traceability"],
+      "include_docs": ["README.md", "LICENSE.md"]
+    },
+    "lifecycle-pro": {
+      "include_packages": ["lifecycle"],
       "include_docs": ["README.md", "LICENSE.md"]
     }
   },
