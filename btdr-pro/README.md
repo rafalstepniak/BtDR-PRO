@@ -68,6 +68,7 @@ btdr-pro/
 │       │   ├── analyze_impact.py
 │       │   ├── build_traceability_graph.py
 │       │   └── check_coverage_gaps.py
+│       │   └── trace_btdr_lineage.py
 │       ├── governance/
 │       │   ├── __init__.py
 │       │   ├── audit_governance.py
