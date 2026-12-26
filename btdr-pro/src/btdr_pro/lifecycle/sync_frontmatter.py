@@ -31,6 +31,13 @@ LIST_FIELDS = (
 )
 
 
+def _resolve_source_path(rec: Any) -> Path:
+    raw_path = getattr(rec, "source_path", None)
+    if raw_path is None:
+        raise ValueError(f"Record '{rec.id}' is missing source_path.")
+    return raw_path if isinstance(raw_path, Path) else Path(raw_path)
+
+
 def sync_frontmatter(
     records_dir: Path,
     *,
@@ -41,7 +48,7 @@ def sync_frontmatter(
     changed: list[str] = []
 
     for rec in records:
-        path = Path(rec.source_path)
+        path = _resolve_source_path(rec)
         if path.suffix.lower() not in {".md", ".markdown"}:
             continue
         raw = path.read_text(encoding="utf-8")
