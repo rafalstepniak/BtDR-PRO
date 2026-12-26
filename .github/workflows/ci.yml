@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: true
 
 jobs:
@@ -69,7 +69,24 @@ jobs:
           python-version: "3.11"
 
       - name: Verify lifecycle entries in build-manifest.json
-        run: python3 -c 'import json, pathlib; p = pathlib.Path("packaging/build-manifest.json"); raw = json.dumps(json.loads(p.read_text(encoding="utf-8"))); missing = [n for n in ("lifecycle", "__init__.py", "_frontmatter.py", "supersede_record.py", "sync_frontmatter.py", "detect_stale_decisions.py") if n not in raw]; assert not missing, f"Missing in manifest: {missing}"'
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+
+          manifest_path = pathlib.Path("packaging/build-manifest.json")
+          raw = json.dumps(json.loads(manifest_path.read_text(encoding="utf-8")))
+          required = (
+              "lifecycle",
+              "__init__.py",
+              "_frontmatter.py",
+              "supersede_record.py",
+              "sync_frontmatter.py",
+              "detect_stale_decisions.py",
+          )
+          missing = [name for name in required if name not in raw]
+          assert not missing, f"Missing in manifest: {missing}"
+          PY
 
       - name: Verify traceability-pro bundle dry-run
         run: python packaging/bundle-pro.py --bundle traceability-pro --dry-run
