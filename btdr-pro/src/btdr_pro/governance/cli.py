@@ -1,4 +1,3 @@
-# src/btdr_pro/governance/cli.py
 from __future__ import annotations
 
 import argparse
@@ -30,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         result = evaluate_governance_policy(args.records_dir, policy, as_of=ref_date)
         sys.stdout.write(json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n")
         return result.exit_code
-    except (FileNotFoundError, NotADirectoryError, ValueError, LicenseError) as exc:
+    except (FileNotFoundError, NotADirectoryError, ValueError, TypeError, LicenseError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
