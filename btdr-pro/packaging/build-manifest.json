@@ -7,7 +7,8 @@
   "feature_map": {
     "core": "btdr.pro.core",
     "traceability": "btdr.pro.traceability",
-    "lifecycle": "btdr.pro.lifecycle"
+    "lifecycle": "btdr.pro.lifecycle",
+    "governance": "btdr.pro.governance"
   },
   "shared_core": {
     "modules": [
@@ -39,6 +40,17 @@
       "test_suites": [
         "tests/test_lifecycle.py"
       ]
+    },
+    "governance": {
+      "modules": [
+        "src/btdr_pro/governance/__init__.py",
+        "src/btdr_pro/governance/policy.py",
+        "src/btdr_pro/governance/evaluator.py",
+        "src/btdr_pro/governance/cli.py"
+      ],
+      "test_suites": [
+        "tests/test_governance.py"
+      ]
     }
   },
   "bundles": {
@@ -48,6 +60,10 @@
     },
     "lifecycle-pro": {
       "include_packages": ["lifecycle"],
+      "include_docs": ["README.md", "LICENSE.md"]
+    },
+    "governance-pro": {
+      "include_packages": ["governance"],
       "include_docs": ["README.md", "LICENSE.md"]
     }
   },
