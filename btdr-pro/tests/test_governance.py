@@ -163,10 +163,23 @@ def test_cli_allow_unsigned_and_output(
 
 
 def test_governance_has_no_lifecycle_or_traceability_import_dependency() -> None:
-    assert "btdr_pro.lifecycle" not in sys.modules or True
-    # Smoke check: package exposes its public API cleanly.
     import btdr_pro.governance as gov
 
     assert hasattr(gov, "evaluate_governance_policy")
     assert hasattr(gov, "GovernancePolicy")
     assert hasattr(gov, "load_policy")
+    assert "btdr_pro.traceability" not in sys.modules
+
+
+def test_policy_invalid_types_raise_type_error() -> None:
+    with pytest.raises(TypeError, match="JSON/YAML object"):
+        GovernancePolicy.from_dict("not-a-dict")  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="required_fields"):
+        GovernancePolicy.from_dict({"required_fields": []})
+
+    with pytest.raises(TypeError, match="must be a list"):
+        GovernancePolicy.from_dict({"required_fields": {"ADR": "owners"}})
+
+    with pytest.raises(TypeError, match="allowed_statuses"):
+        GovernancePolicy.from_dict({"allowed_statuses": "Accepted"})
