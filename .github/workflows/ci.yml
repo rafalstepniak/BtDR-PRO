@@ -68,14 +68,16 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Verify lifecycle entries in build-manifest.json
+      - name: Verify lifecycle entries and bundles in build-manifest.json
         run: |
           python3 - <<'PY'
           import json
           import pathlib
 
           manifest_path = pathlib.Path("packaging/build-manifest.json")
-          raw = json.dumps(json.loads(manifest_path.read_text(encoding="utf-8")))
+          data = json.loads(manifest_path.read_text(encoding="utf-8"))
+          raw = json.dumps(data)
+
           required = (
               "lifecycle",
               "__init__.py",
@@ -86,14 +88,26 @@ jobs:
           )
           missing = [name for name in required if name not in raw]
           assert not missing, f"Missing in manifest: {missing}"
+
+          bundles = data.get("bundles", {})
+          for bundle_name in ("traceability-pro", "lifecycle-pro"):
+              assert bundle_name in bundles, f"Missing bundle in manifest: {bundle_name}"
           PY
 
       - name: Verify traceability-pro bundle dry-run
         run: python packaging/bundle-pro.py --bundle traceability-pro --dry-run
 
-      - name: Verify archive assembly in temp output dir
+      - name: Verify lifecycle-pro bundle dry-run
+        run: python packaging/bundle-pro.py --bundle lifecycle-pro --dry-run
+
+      - name: Verify archives assembly in temp output dir
         run: |
           TMP_OUT="$(mktemp -d)"
           trap 'rm -rf "$TMP_OUT"' EXIT
-          python packaging/bundle-pro.py --bundle traceability-pro --output-dir "$TMP_OUT" --archive gztar
-          test -f "$TMP_OUT/traceability-pro.tar.gz"
+
+          for bundle in traceability-pro lifecycle-pro; do
+            python packaging/bundle-pro.py --bundle "$bundle" --output-dir "$TMP_OUT" --archive gztar
+            archive="$TMP_OUT/${bundle}.tar.gz"
+            test -f "$archive"
+            tar -ztvf "$archive" | head -n 20
+          done
