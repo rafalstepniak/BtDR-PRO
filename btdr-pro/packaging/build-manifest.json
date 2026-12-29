@@ -8,7 +8,11 @@
     "core": "btdr.pro.core",
     "traceability": "btdr.pro.traceability",
     "lifecycle": "btdr.pro.lifecycle",
-    "governance": "btdr.pro.governance"
+    "governance": "btdr.pro.governance",
+    "reporting": [
+      "build_report",
+      "reporting_cli"
+    ]
   },
   "shared_core": {
     "modules": [
