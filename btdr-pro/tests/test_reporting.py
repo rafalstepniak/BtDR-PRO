@@ -197,7 +197,8 @@ def test_cli_json_and_markdown_output_allow_unsigned(
     assert code_json == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["profile"] == "delivery"
-    assert payload["status"] == "pass"
+    assert payload["status"] == "warn"
+    assert payload["sources_missing"] == ["lifecycle", "traceability"]
 
 
 def test_reporting_license_guard_rejects_missing_license(
