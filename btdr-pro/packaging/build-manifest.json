@@ -73,6 +73,12 @@
     "governance-pro": {
       "include_packages": ["governance"],
       "include_docs": ["README.md", "LICENSE.md"]
+    },
+    "reporting-pro": {
+      "include_packages": [
+        "core",
+        "reporting"
+      ]
     }
   },
   "exclude_globs": [
