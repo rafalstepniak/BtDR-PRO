@@ -52,6 +52,34 @@ def test_build_report_invalid_types_raise_type_error() -> None:
         build_report(ReportInput(governance={"findings": "bad"}))
 
 
+@pytest.mark.parametrize("profile", ["delivery", "engineering", "qa", "executive", "audit"])
+def test_build_report_profiles_and_include_audit(profile: str) -> None:
+    summary = build_report(
+        ReportInput(
+            governance={
+                "status": "warn",
+                "findings": [
+                    {
+                        "record_id": "ADR-0010",
+                        "rule": "max_age_days",
+                        "severity": "warn",
+                        "owner": "arch",
+                        "message": "Review due",
+                    }
+                ],
+            },
+            profile=profile,  # type: ignore[arg-type]
+            include_audit=True,
+        )
+    )
+    assert summary.profile == profile
+    assert f"Profile: `{profile}`" in summary.markdown
+    assert "attestation" in summary.markdown
+    assert summary.next_actions == [
+        {"record_id": "ADR-0010", "owner": "arch", "action": "max_age_days: Review due"}
+    ]
+
+
 def test_cli_markdown_output_allow_unsigned(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -68,10 +96,22 @@ def test_cli_markdown_output_allow_unsigned(
         json.dumps({"customer": "t", "packages": ["reporting"]}),
     )
 
-    code = reporting_main(["--governance", str(gov_file), "--format", "md", "--allow-unsigned"])
+    code = reporting_main(
+        [
+            "--governance",
+            str(gov_file),
+            "--profile",
+            "qa",
+            "--include-audit",
+            "--format",
+            "md",
+            "--allow-unsigned",
+        ]
+    )
     assert code == 0
     out = capsys.readouterr().out
     assert "# BtDR Executive & Delivery Report" in out
+    assert "Profile: `qa`" in out
 
 
 def test_reporting_license_guard_rejects_missing_license(
