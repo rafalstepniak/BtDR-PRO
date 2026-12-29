@@ -175,4 +175,7 @@ def test_cli_json_and_markdown_output_allow_unsigned(
             "--include-audit",
             "--format",
             "md",
-            "--allow-unsigned
+            "--allow-unsigned",
+        ]
+    )
+
