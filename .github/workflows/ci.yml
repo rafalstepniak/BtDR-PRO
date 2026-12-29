@@ -137,6 +137,8 @@ jobs:
               ".pyc",
               ".git/",
               ".env",
+              ".coverage",
+              ".DS_Store",
           )
 
           with tarfile.open(archive_path, "r:gz") as tf:
@@ -151,6 +153,12 @@ jobs:
               or "/tests/" in name
           ]
           assert not leaked, f"Forbidden files found in {archive_path}: {leaked}"
+
+          if archive_path.endswith("governance-pro.tar.gz"):
+              assert any("btdr_pro/governance/" in name for name in names), (
+                  f"Missing governance package files in {archive_path}"
+              )
+
           print(f"OK {archive_path}: {len(names)} entries, no forbidden artifacts.")
           PY
           done
