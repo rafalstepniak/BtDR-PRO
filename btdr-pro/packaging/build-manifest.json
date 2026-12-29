@@ -79,10 +79,8 @@
       "include_docs": ["README.md", "LICENSE.md"]
     },
     "reporting-pro": {
-      "include_packages": [
-        "core",
-        "reporting"
-      ]
+      "include_packages": ["reporting"]
+      "include_docs": ["README.md", "LICENSE.md"]
     }
   },
   "exclude_globs": [
