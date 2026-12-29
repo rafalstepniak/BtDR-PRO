@@ -25,7 +25,7 @@
   "packages": {
     "traceability": {
       "modules": [
-        "src/btdr_pro/traceability/__init__.py"
+        "src/btdr_pro/traceability/__init__.py",
         "src/btdr_pro/traceability/analyze_impact.py",
         "src/btdr_pro/traceability/build_traceability_graph.py",
         "src/btdr_pro/traceability/check_coverage_gaps.py",
