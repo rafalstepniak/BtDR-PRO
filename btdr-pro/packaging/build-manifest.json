@@ -15,9 +15,12 @@
     "modules": [
       "src/btdr_pro/core/loader.py",
       "src/btdr_pro/core/graph.py",
-      "src/btdr_pro/core/licensing.py",
-      "src/btdr_pro/core/docs/README.md"
-    ]
+      "src/btdr_pro/core/licensing.py"
+    ],
+    "test_suites": [
+        "tests/test_core.py", 
+        "tests/test_licensing_guard.py"
+      ]
   },
   "packages": {
     "traceability": {
