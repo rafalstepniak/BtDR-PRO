@@ -9,10 +9,7 @@
     "traceability": "btdr.pro.traceability",
     "lifecycle": "btdr.pro.lifecycle",
     "governance": "btdr.pro.governance",
-    "reporting": [
-      "build_report",
-      "reporting_cli"
-    ]
+    "reporting": "btdr.pro.reporting"
   },
   "shared_core": {
     "modules": [
@@ -62,6 +59,9 @@
         "src/btdr_pro/reporting/contracts.py",
         "src/btdr_pro/reporting/generator.py",
         "src/btdr_pro/reporting/cli.py"
+      ],
+      "test_suites": [
+        "tests/test_reporting.py"
       ]
     }
   },
@@ -79,7 +79,7 @@
       "include_docs": ["README.md", "LICENSE.md"]
     },
     "reporting-pro": {
-      "include_packages": ["reporting"]
+      "include_packages": ["reporting"],
       "include_docs": ["README.md", "LICENSE.md"]
     }
   },
