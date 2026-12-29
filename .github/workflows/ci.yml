@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Verify lifecycle entries and bundles in build-manifest.json
+      - name: Verify lifecycle and governance entries and bundles in build-manifest.json
         run: |
           python3 - <<'PY'
           import json
@@ -85,27 +85,31 @@ jobs:
               "supersede_record.py",
               "sync_frontmatter.py",
               "detect_stale_decisions.py",
+              "governance",
+              "policy.py",
+              "evaluator.py",
+              "cli.py",
           )
           missing = [name for name in required if name not in raw]
           assert not missing, f"Missing in manifest: {missing}"
 
           bundles = data.get("bundles", {})
-          for bundle_name in ("traceability-pro", "lifecycle-pro"):
+          for bundle_name in ("traceability-pro", "lifecycle-pro", "governance-pro"):
               assert bundle_name in bundles, f"Missing bundle in manifest: {bundle_name}"
           PY
 
-      - name: Verify traceability-pro bundle dry-run
-        run: python packaging/bundle-pro.py --bundle traceability-pro --dry-run
+      - name: Verify bundle dry-runs
+        run: |
+          for bundle in traceability-pro lifecycle-pro governance-pro; do
+            python packaging/bundle-pro.py --bundle "$bundle" --dry-run
+          done
 
-      - name: Verify lifecycle-pro bundle dry-run
-        run: python packaging/bundle-pro.py --bundle lifecycle-pro --dry-run
-        
       - name: Verify archives assembly and hygiene in temp output dir
         run: |
           TMP_OUT="$(mktemp -d)"
           trap 'rm -rf "$TMP_OUT"' EXIT
 
-          for bundle in traceability-pro lifecycle-pro; do
+          for bundle in traceability-pro lifecycle-pro governance-pro; do
             python packaging/bundle-pro.py --bundle "$bundle" --output-dir "$TMP_OUT" --archive gztar
             archive="$TMP_OUT/${bundle}.tar.gz"
             test -f "$archive"
@@ -138,4 +142,3 @@ jobs:
           print(f"OK {archive_path}: {len(names)} entries, no forbidden artifacts.")
           PY
           done
-
