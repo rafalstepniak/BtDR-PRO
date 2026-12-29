@@ -68,17 +68,30 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Verify lifecycle, governance and reporting entries and bundles in build-manifest.json
+      - name: Verify manifest syntax and package/bundle entries in build-manifest.json
         run: |
           python3 - <<'PY'
           import json
           import pathlib
 
           manifest_path = pathlib.Path("packaging/build-manifest.json")
-          data = json.loads(manifest_path.read_text(encoding="utf-8"))
+          raw = manifest_path.read_text(encoding="utf-8")
+          try:
+              data = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              raise AssertionError(
+                  f"Invalid JSON in {manifest_path} at line {exc.lineno} col {exc.colno}: {exc.msg}"
+              ) from exc
 
           packages = data.get("packages", {})
           expected_modules = {
+              "traceability": {
+                  "__init__.py",
+                  "analyze_impact.py",
+                  "build_traceability_graph.py",
+                  "check_coverage_gaps.py",
+                  "trace_btdr_lineage.py",
+              },
               "lifecycle": {
                   "__init__.py",
                   "_frontmatter.py",
@@ -160,6 +173,16 @@ jobs:
               or "/tests/" in name
           ]
           assert not leaked, f"Forbidden files found in {archive_path}: {leaked}"
+
+          if archive_path.endswith("traceability-pro.tar.gz"):
+              assert any("btdr_pro/traceability/__init__.py" in name for name in names), (
+                  f"Missing traceability __init__.py in {archive_path}"
+              )
+
+          if archive_path.endswith("lifecycle-pro.tar.gz"):
+              assert any("btdr_pro/lifecycle/" in name for name in names), (
+                  f"Missing lifecycle package files in {archive_path}"
+              )
 
           if archive_path.endswith("governance-pro.tar.gz"):
               assert any("btdr_pro/governance/" in name for name in names), (
