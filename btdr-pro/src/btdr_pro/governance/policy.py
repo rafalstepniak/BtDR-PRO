@@ -19,9 +19,9 @@ class GovernancePolicy:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> GovernancePolicy:
-        raw = data or {}
+        raw = {} if data is None else data
         if not isinstance(raw, dict):
-            raise ValueError("Governance policy must be a JSON/YAML object.")
+            raise TypeError("Governance policy must be a JSON/YAML object.")
 
         sev_raw = str(raw.get("severity", "warn")).strip().lower()
         if sev_raw not in {"warn", "block"}:
@@ -30,18 +30,18 @@ class GovernancePolicy:
 
         req_raw = raw.get("required_fields", {})
         if not isinstance(req_raw, dict):
-            raise ValueError("Policy 'required_fields' must be an object.")
+            raise TypeError("Policy 'required_fields' must be an object.")
         required_fields: dict[str, list[str]] = {}
         for rec_type, fields in req_raw.items():
             if not isinstance(fields, list):
-                raise ValueError(f"required_fields['{rec_type}'] must be a list.")
+                raise TypeError(f"required_fields['{rec_type}'] must be a list.")
             required_fields[str(rec_type).strip().upper()] = [
                 str(f).strip() for f in fields if str(f).strip()
             ]
 
         statuses_raw = raw.get("allowed_statuses", [])
         if not isinstance(statuses_raw, list):
-            raise ValueError("Policy 'allowed_statuses' must be a list.")
+            raise TypeError("Policy 'allowed_statuses' must be a list.")
         allowed_statuses = [str(s).strip().lower() for s in statuses_raw if str(s).strip()]
 
         max_age_raw = raw.get("max_age_days")
