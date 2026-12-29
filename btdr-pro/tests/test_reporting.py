@@ -267,3 +267,37 @@ def build_report(report_input: ReportInput) -> ReportSummary:
         findings=findings,
         next_actions=next_actions,
     )
+
+def test_build_report_aggregates_all_sources_and_renders_attestation_heading() -> None:
+    summary = build_report(
+        ReportInput(
+            governance={
+                "findings": [
+                    {
+                        "record_id": "ADR-0001",
+                        "rule": "required_field:owners",
+                        "severity": "warn",
+                        "owner": "arch",
+                        "message": "Missing owners",
+                    }
+                ]
+            },
+            lifecycle={"stale_records": [{"record_id": "ADR-0002", "age_days": 400, "owner": "lead"}]},
+            traceability={
+                "gaps": [{"record_id": "TDR-0003", "rule": "missing_adr", "severity": "warn", "message": "No ADR"}]
+            },
+            profile="qa",
+            include_audit=True,
+            context={"initiative": "core-v1", "manifest_version": "0.1.0-alpha"},
+        )
+    )
+
+    assert summary.status == "warn"
+    assert summary.exit_code == 0
+    assert summary.sources_missing == []
+    assert summary.counts["governance_warn"] == 1
+    assert summary.counts["lifecycle_warn"] == 1
+    assert summary.counts["traceability_gaps"] == 1
+    assert "## Attestation & Audit Trail" in summary.markdown
+    assert "## TDR Verification & Coverage" in summary.markdown
+    assert len(summary.next_actions) == 3
