@@ -76,26 +76,38 @@ jobs:
 
           manifest_path = pathlib.Path("packaging/build-manifest.json")
           data = json.loads(manifest_path.read_text(encoding="utf-8"))
-          raw = json.dumps(data)
 
-          required = (
-              "lifecycle",
-              "__init__.py",
-              "_frontmatter.py",
-              "supersede_record.py",
-              "sync_frontmatter.py",
-              "detect_stale_decisions.py",
-              "governance",
-              "policy.py",
-              "evaluator.py",
-              "cli.py",
-          )
-          missing = [name for name in required if name not in raw]
-          assert not missing, f"Missing in manifest: {missing}"
+          packages = data.get("packages", {})
+          expected_modules = {
+              "lifecycle": {
+                  "__init__.py",
+                  "_frontmatter.py",
+                  "supersede_record.py",
+                  "sync_frontmatter.py",
+                  "detect_stale_decisions.py",
+              },
+              "governance": {
+                  "__init__.py",
+                  "policy.py",
+                  "evaluator.py",
+                  "cli.py",
+              },
+          }
+          for pkg, expected in expected_modules.items():
+              assert pkg in packages, f"Missing package in manifest: {pkg}"
+              present = {pathlib.Path(m).name for m in packages[pkg].get("modules", [])}
+              missing = sorted(expected - present)
+              assert not missing, f"Missing modules in {pkg}: {missing}"
 
           bundles = data.get("bundles", {})
-          for bundle_name in ("traceability-pro", "lifecycle-pro", "governance-pro"):
+          for bundle_name, pkg in (
+              ("traceability-pro", "traceability"),
+              ("lifecycle-pro", "lifecycle"),
+              ("governance-pro", "governance"),
+          ):
               assert bundle_name in bundles, f"Missing bundle in manifest: {bundle_name}"
+              included = bundles[bundle_name].get("include_packages", [])
+              assert pkg in included, f"{bundle_name} missing package '{pkg}' in include_packages"
           PY
 
       - name: Verify bundle dry-runs
