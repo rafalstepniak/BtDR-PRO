@@ -162,13 +162,28 @@ def test_cli_allow_unsigned_and_output(
     assert payload["findings"][0]["record_id"] == "ADR-0005"
 
 
+import subprocess
+
+
 def test_governance_has_no_lifecycle_or_traceability_import_dependency() -> None:
     import btdr_pro.governance as gov
 
     assert hasattr(gov, "evaluate_governance_policy")
     assert hasattr(gov, "GovernancePolicy")
     assert hasattr(gov, "load_policy")
-    assert "btdr_pro.traceability" not in sys.modules
+
+    code = (
+        "import sys, btdr_pro.governance; "
+        "assert 'btdr_pro.lifecycle' not in sys.modules; "
+        "assert 'btdr_pro.traceability' not in sys.modules"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_policy_invalid_types_raise_type_error() -> None:
