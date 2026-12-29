@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Verify lifecycle and governance entries and bundles in build-manifest.json
+      - name: Verify lifecycle, governance and reporting entries and bundles in build-manifest.json
         run: |
           python3 - <<'PY'
           import json
@@ -92,6 +92,12 @@ jobs:
                   "evaluator.py",
                   "cli.py",
               },
+              "reporting": {
+                  "__init__.py",
+                  "contracts.py",
+                  "generator.py",
+                  "cli.py",
+              },
           }
           for pkg, expected in expected_modules.items():
               assert pkg in packages, f"Missing package in manifest: {pkg}"
@@ -104,6 +110,7 @@ jobs:
               ("traceability-pro", "traceability"),
               ("lifecycle-pro", "lifecycle"),
               ("governance-pro", "governance"),
+              ("reporting-pro", "reporting"),
           ):
               assert bundle_name in bundles, f"Missing bundle in manifest: {bundle_name}"
               included = bundles[bundle_name].get("include_packages", [])
@@ -112,7 +119,7 @@ jobs:
 
       - name: Verify bundle dry-runs
         run: |
-          for bundle in traceability-pro lifecycle-pro governance-pro; do
+          for bundle in traceability-pro lifecycle-pro governance-pro reporting-pro; do
             python packaging/bundle-pro.py --bundle "$bundle" --dry-run
           done
 
@@ -121,7 +128,7 @@ jobs:
           TMP_OUT="$(mktemp -d)"
           trap 'rm -rf "$TMP_OUT"' EXIT
 
-          for bundle in traceability-pro lifecycle-pro governance-pro; do
+          for bundle in traceability-pro lifecycle-pro governance-pro reporting-pro; do
             python packaging/bundle-pro.py --bundle "$bundle" --output-dir "$TMP_OUT" --archive gztar
             archive="$TMP_OUT/${bundle}.tar.gz"
             test -f "$archive"
@@ -157,6 +164,11 @@ jobs:
           if archive_path.endswith("governance-pro.tar.gz"):
               assert any("btdr_pro/governance/" in name for name in names), (
                   f"Missing governance package files in {archive_path}"
+              )
+
+          if archive_path.endswith("reporting-pro.tar.gz"):
+              assert any("btdr_pro/reporting/" in name for name in names), (
+                  f"Missing reporting package files in {archive_path}"
               )
 
           print(f"OK {archive_path}: {len(names)} entries, no forbidden artifacts.")
