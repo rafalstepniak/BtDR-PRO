@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
 import pytest
 
+from btdr_pro.core.licensing import LicenseError, require_package
 from btdr_pro.governance import (
     GovernancePolicy,
     evaluate_governance_policy,
@@ -116,7 +119,13 @@ def test_max_age_days_respects_autonomous_exemption(tmp_path: Path) -> None:
 def test_load_policy_json_and_invalid_inputs(tmp_path: Path) -> None:
     p = tmp_path / "policy.json"
     p.write_text(
-        json.dumps({"policy_id": "org-default", "severity": "block", "required_fields": {"ADR": ["owners"]}}),
+        json.dumps(
+            {
+                "policy_id": "org-default",
+                "severity": "block",
+                "required_fields": {"ADR": ["owners"]},
+            }
+        ),
         encoding="utf-8",
     )
     loaded = load_policy(p)
@@ -151,7 +160,10 @@ def test_cli_allow_unsigned_and_output(
         encoding="utf-8",
     )
     monkeypatch.setenv("BTDR_PRO_DEV_MODE", "1")
-    monkeypatch.setenv("BTDR_PRO_LICENSE_KEY", json.dumps({"customer": "t", "packages": ["governance"]}))
+    monkeypatch.setenv(
+        "BTDR_PRO_LICENSE_KEY",
+        json.dumps({"customer": "t", "packages": ["governance"]}),
+    )
 
     code = governance_main(
         ["--records-dir", str(tmp_path), "--policy", str(policy_path), "--allow-unsigned"]
@@ -162,9 +174,6 @@ def test_cli_allow_unsigned_and_output(
     assert payload["findings"][0]["record_id"] == "ADR-0005"
 
 
-import subprocess
-
-
 def test_governance_has_no_lifecycle_or_traceability_import_dependency() -> None:
     import btdr_pro.governance as gov
 
@@ -172,6 +181,8 @@ def test_governance_has_no_lifecycle_or_traceability_import_dependency() -> None
     assert hasattr(gov, "GovernancePolicy")
     assert hasattr(gov, "load_policy")
 
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": src_dir}
     code = (
         "import sys, btdr_pro.governance; "
         "assert 'btdr_pro.lifecycle' not in sys.modules; "
@@ -179,6 +190,7 @@ def test_governance_has_no_lifecycle_or_traceability_import_dependency() -> None
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -198,3 +210,16 @@ def test_policy_invalid_types_raise_type_error() -> None:
 
     with pytest.raises(TypeError, match="allowed_statuses"):
         GovernancePolicy.from_dict({"allowed_statuses": "Accepted"})
+
+
+def test_governance_license_guard_rejects_missing_license(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("BTDR_PRO_DEV_MODE", raising=False)
+    monkeypatch.setenv("BTDR_PRO_ALLOW_UNSIGNED", "0")
+    monkeypatch.setenv("BTDR_PRO_LICENSE_FILE", str(tmp_path / "missing.lic"))
+    monkeypatch.delenv("BTDR_PRO_LICENSE_KEY", raising=False)
+
+    with pytest.raises(LicenseError):
+        require_package("governance", require_signature=True)
