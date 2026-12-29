@@ -74,7 +74,7 @@ def load_policy(policy_path: Path | None) -> GovernancePolicy:
         data = json.loads(text)
     elif suffix in {".yaml", ".yml"}:
         try:
-            import yaml  # type: ignore[import-untyped]
+            import yaml
         except ImportError as exc:
             raise ValueError(
                 "YAML policy requires PyYAML; use a .json policy or install PyYAML."
