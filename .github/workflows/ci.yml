@@ -99,8 +99,8 @@ jobs:
 
       - name: Verify lifecycle-pro bundle dry-run
         run: python packaging/bundle-pro.py --bundle lifecycle-pro --dry-run
-
-      - name: Verify archives assembly in temp output dir
+        
+      - name: Verify archives assembly and hygiene in temp output dir
         run: |
           TMP_OUT="$(mktemp -d)"
           trap 'rm -rf "$TMP_OUT"' EXIT
@@ -109,5 +109,33 @@ jobs:
             python packaging/bundle-pro.py --bundle "$bundle" --output-dir "$TMP_OUT" --archive gztar
             archive="$TMP_OUT/${bundle}.tar.gz"
             test -f "$archive"
-            tar -ztvf "$archive" | head -n 20
+
+            python3 - "$archive" <<'PY'
+          import sys
+          import tarfile
+
+          archive_path = sys.argv[1]
+          forbidden_fragments = (
+              "__pycache__",
+              ".pytest_cache",
+              ".pyc",
+              ".git/",
+              ".env",
+          )
+
+          with tarfile.open(archive_path, "r:gz") as tf:
+              names = tf.getnames()
+
+          assert names, f"Archive is empty: {archive_path}"
+          leaked = [
+              name
+              for name in names
+              if any(frag in name for frag in forbidden_fragments)
+              or name.startswith("tests/")
+              or "/tests/" in name
+          ]
+          assert not leaked, f"Forbidden files found in {archive_path}: {leaked}"
+          print(f"OK {archive_path}: {len(names)} entries, no forbidden artifacts.")
+          PY
           done
+
