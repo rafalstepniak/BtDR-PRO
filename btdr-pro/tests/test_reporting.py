@@ -1,4 +1,4 @@
-from __future__ import annotations
+\from __future__ import annotations
 
 import json
 import os
@@ -178,4 +178,54 @@ def test_cli_json_and_markdown_output_allow_unsigned(
             "--allow-unsigned",
         ]
     )
+    assert code_md == 0
+    out_md = capsys.readouterr().out
+    assert "# BtDR Executive & Delivery Report" in out_md
+    assert "Profile: `qa`" in out_md
 
+    code_json = reporting_main(
+        [
+            "--governance",
+            str(gov_file),
+            "--profile",
+            "delivery",
+            "--format",
+            "json",
+            "--allow-unsigned",
+        ]
+    )
+    assert code_json == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["profile"] == "delivery"
+    assert payload["status"] == "pass"
+
+
+def test_reporting_license_guard_rejects_missing_license(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("BTDR_PRO_DEV_MODE", raising=False)
+    monkeypatch.setenv("BTDR_PRO_ALLOW_UNSIGNED", "0")
+    monkeypatch.setenv("BTDR_PRO_LICENSE_FILE", str(tmp_path / "missing.lic"))
+    monkeypatch.delenv("BTDR_PRO_LICENSE_KEY", raising=False)
+
+    with pytest.raises(LicenseError):
+        require_package("reporting", require_signature=True)
+
+
+def test_reporting_import_isolation_in_subprocess() -> None:
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": src_dir}
+    code = (
+        "import sys, btdr_pro.reporting; "
+        "assert 'btdr_pro.lifecycle' not in sys.modules; "
+        "assert 'btdr_pro.traceability' not in sys.modules"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
