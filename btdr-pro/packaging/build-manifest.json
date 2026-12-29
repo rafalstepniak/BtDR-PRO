@@ -51,6 +51,14 @@
       "test_suites": [
         "tests/test_governance.py"
       ]
+    },
+    "reporting": {
+      "modules": [
+        "src/btdr_pro/reporting/__init__.py",
+        "src/btdr_pro/reporting/contracts.py",
+        "src/btdr_pro/reporting/generator.py",
+        "src/btdr_pro/reporting/cli.py"
+      ]
     }
   },
   "bundles": {
