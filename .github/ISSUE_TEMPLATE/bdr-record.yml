@@ -37,7 +37,7 @@ body:
     attributes:
       label: "Effective from (YYYY-MM-DD, optional)"
       description: "Zostaw puste dla Draft/Proposed lub gdy obowiązuje od daty rekordu."
-      placeholder: ""
+      placeholder: "2026-12-31"
     validations:
       required: false
 
