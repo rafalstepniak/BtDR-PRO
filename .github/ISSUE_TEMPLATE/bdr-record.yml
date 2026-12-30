@@ -1,0 +1,129 @@
+name: "BDR — Business Decision Record"
+description: "Zgłoszenie decyzji biznesowej (mapowane do BDR-template.md i records-attributes-spec.md)"
+title: "[BDR]: "
+labels: ["btdr", "type:bdr", "needs-triage"]
+body:
+  - type: input
+    id: title
+    attributes:
+      label: "Title"
+      description: "Krótka, opisowa nazwa decyzji (mapowane na title)."
+      placeholder: "np. Standaryzacja rozliczeń subskrypcyjnych w Q2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: "Initial status"
+      description: "Stan początkowy rekordu (zgodnie z cyklem życia BtDR)."
+      options:
+        - "Draft"
+        - "Proposed"
+    validations:
+      required: true
+
+  - type: input
+    id: date
+    attributes:
+      label: "Record date (YYYY-MM-DD)"
+      description: "Data utworzenia lub rejestracji w bieżącym stanie (ISO-8601)."
+      placeholder: "2026-12-30"
+    validations:
+      required: true
+
+  - type: input
+    id: effective_from
+    attributes:
+      label: "Effective from (YYYY-MM-DD, optional)"
+      description: "Zostaw puste dla Draft/Proposed lub gdy obowiązuje od daty rekordu."
+      placeholder: ""
+    validations:
+      required: false
+
+  - type: textarea
+    id: owners
+    attributes:
+      label: "Owners (REQUIRED)"
+      description: "Po jednym właścicielu (rola lub osoba) w wierszu — niepusta lista."
+      placeholder: |
+        product-lead
+        domain-owner
+    validations:
+      required: true
+
+  - type: textarea
+    id: business_initiatives
+    attributes:
+      label: "Business initiatives (optional)"
+      description: "Identyfikatory inicjatyw, programów lub OKR (po jednym w wierszu)."
+      placeholder: "INIT-2026-04"
+    validations:
+      required: false
+
+  - type: textarea
+    id: regulatory_refs
+    attributes:
+      label: "Regulatory refs (optional)"
+      description: "Odniesienia do przepisów, polityk lub standardów (po jednym w wierszu)."
+      placeholder: "GDPR-ART-25"
+    validations:
+      required: false
+
+  - type: input
+    id: supersedes
+    attributes:
+      label: "Supersedes ID (optional)"
+      description: "ID zastępowanego rekordu (np. BDR-0001) lub puste."
+      placeholder: "BDR-0001"
+    validations:
+      required: false
+
+  - type: input
+    id: tags
+    attributes:
+      label: "Tags (optional, kebab-case)"
+      description: "Lista tagów oddzielonych przecinkami, małe litery."
+      placeholder: "billing, compliance, core-domain"
+    validations:
+      required: false
+
+  - type: textarea
+    id: context_and_intent
+    attributes:
+      label: "Context and intent"
+      description: "Co wywołało decyzję, tło, sterowniki biznesowe lub regulacyjne."
+    validations:
+      required: true
+
+  - type: textarea
+    id: decision
+    attributes:
+      label: "Decision"
+      description: "Jasny kierunek biznesowy, reguła lub zobowiązanie."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives_and_tradeoffs
+    attributes:
+      label: "Alternatives and trade-offs (optional)"
+      description: "Rozważane opcje, powody odrzucenia i akceptowane kompromisy."
+    validations:
+      required: false
+
+  - type: textarea
+    id: success_metrics_and_impact
+    attributes:
+      label: "Success metrics and impact (optional)"
+      description: "KPI, OKR, cele jakościowe lub wpływ na Delivery / Run & Evolution."
+    validations:
+      required: false
+
+  - type: textarea
+    id: risks_and_constraints
+    attributes:
+      label: "Risks and constraints (optional)"
+      description: "Założenia, ograniczenia, zależności lub ryzyka."
+    validations:
+      required: false
